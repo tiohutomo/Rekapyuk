@@ -41,4 +41,13 @@ android {
 `;
 }
 fs.writeFileSync(gradlePath, g);
+// Ikon aplikasi: salin apk/res/* (mipmap + warna latar ikon) menimpa ikon bawaan Capacitor.
+function copyDir(src, dst) {
+  for (const f of fs.readdirSync(src)) {
+    const s = path.join(src, f), d = path.join(dst, f);
+    if (fs.statSync(s).isDirectory()) { fs.mkdirSync(d, { recursive: true }); copyDir(s, d); }
+    else fs.copyFileSync(s, d);
+  }
+}
+copyDir(path.join(__dirname, "res"), path.join(android, "app/src/main/res"));
 console.log("Patch Android selesai, versionCode", run);
