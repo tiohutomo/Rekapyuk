@@ -1215,7 +1215,12 @@ function renderSync(){
     h("p",{class:"m",text:"Mengirim catatan dari HP, lalu menyamakan 30 hari terakhir dengan Sheets (yang dicatat di laptop ikut masuk). Kamu lihat ringkasannya dulu sebelum ada yang berubah."}),
     h("p",{class:"m",style:"font-weight:700",text:(st.length?st.join(", ")+". ":"")+(cfg.lastSync?"Terakhir sinkron: "+fd(cfg.lastSync.slice(0,10))+" "+cfg.lastSync.slice(11,16)+".":"Belum pernah sinkron.")}),b));
 }
+var NET_MSG="Tidak ada koneksi internet, jadi belum bisa sinkron. Tenang, catatanmu aman di HP: transaksi baru, perubahan, dan hapusan tetap tersimpan dan akan dikirim saat kamu tekan Sinkron lagi ketika sudah online.";
+function syncErr(e){var m=String(e&&e.message||e);
+  if((typeof navigator!=="undefined"&&navigator.onLine===false)||/failed to fetch|networkerror|network|unable to resolve|unknownhost|timed? ?out|timeout|connect|socket|internet/i.test(m)&&!/Skrip|Kode rahasia|Tab "/.test(m))return NET_MSG;
+  return m}
 async function syncStart(btn){
+  if(typeof navigator!=="undefined"&&navigator.onLine===false){showModal("Belum bisa sinkron",function(b){b.append(h("p",{class:"m",text:NET_MSG}))});return}
   btn.disabled=true;btn.textContent="Mengambil data dari Sheets...";
   try{
     var from=syncFrom(),dari=from;(cfg.gsdel||[]).forEach(function(t){if(t.t<dari)dari=t.t});
@@ -1226,7 +1231,7 @@ async function syncStart(btn){
     if(!d.ok)throw new Error(d.error||"Skrip menolak permintaan.");
     if(!Array.isArray(d.rows))throw new Error("Skrip di Google masih versi lama. Tempel kode terbaru dari Setup → Google Sheets (Salin kode skrip), lalu Terapkan → Kelola deployment → Versi baru.");
     syncPreview(d.rows,from,{},L);
-  }catch(e){showModal("Sinkron gagal",function(b){b.append(h("p",{class:"m",style:"color:var(--neg)",text:String(e&&e.message||e)}))})}
+  }catch(e){var em=syncErr(e);showModal(em===NET_MSG?"Belum bisa sinkron":"Sinkron gagal",function(b){b.append(h("p",{class:"m",style:em===NET_MSG?"":"color:var(--neg)",text:em}))})}
   btn.disabled=false;btn.textContent="Sinkron dengan Google Sheets";
 }
 function syncPreview(S,from,choice,LS){
@@ -1266,7 +1271,7 @@ function syncPreview(S,from,choice,LS){
     }
     var st=h("p",{class:"m",style:"font-weight:700"});
     var go=h("button",{class:"w",style:"margin-top:10px",text:total||P.conf.length?"Lanjut sinkron":"Selesai",onclick:async function(){
-      go.disabled=true;try{await syncRun(P,st,LS);var o=$("ovl");if(o)o.remove()}catch(e){st.textContent="Gagal: "+String(e&&e.message||e);st.style.color="var(--neg)";go.disabled=false}}});
+      go.disabled=true;try{await syncRun(P,st,LS);var o=$("ovl");if(o)o.remove()}catch(e){var em=syncErr(e);st.textContent=em===NET_MSG?"Koneksi terputus di tengah sinkron. Tidak apa-apa: yang belum selesai akan diulang saat Sinkron berikutnya, tanpa dobel.":"Gagal: "+em;st.style.color="var(--neg)";go.disabled=false}}});
     b.append(go,st);
   });
 }
@@ -1570,7 +1575,7 @@ function accBlock(open){
   return d;
 }
 var setSub="tx";
-var APP_VER="v25 (rekening & kategori dari Sheets)";
+var APP_VER="v26 (pesan saat offline)";
 function renderSub(){
   $("appVer").textContent="Versi app: "+APP_VER;
   var bar=$("setSub");bar.innerHTML="";
