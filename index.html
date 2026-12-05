@@ -1226,7 +1226,7 @@ async function syncRun(P,st){
   P.rmApp.forEach(function(r){rmRow(r,tch)});
   Object.keys(P.dropEd).forEach(function(ed){allRows().filter(function(r){return r.ed===ed}).forEach(function(r){rmRow(r,tch)})});
   var nw=P.add.map(function(s){var x={t:s.t,j:s.j,k:s.k,n:r2(s.n),r:s.r,d:s.d,cp:1};return x});
-  nw.forEach(function(x){if(x.j!=="Balance"||x.n>=0||x.g)return;var p=nw.filter(function(y){return y!==x&&!y.g&&y.j==="Balance"&&y.t===x.t&&y.n===-x.n&&y.r!==x.r})[0];if(p){x.g=p.g=gid()}});
+  nw.forEach(function(x){if(x.j!=="Balance"||x.n>=0||x.g)return;var p=balMate(x,nw.filter(function(y){return !y.g}));if(p){x.g=p.g=gid()}});
   nw.forEach(function(x){var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
   var n=new Date();cfg.lastSync=isoDay(n)+"T"+("0"+n.getHours()).slice(-2)+":"+("0"+n.getMinutes()).slice(-2);
   await saveMonths(tch);await persist();
@@ -1235,8 +1235,12 @@ async function syncRun(P,st){
 }
 function combineDesc(a,b){a=(a||"").trim();b=(b||"").trim();return a&&b?a+" - "+b:(a||b)}
 function gid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+function dayDiff(a,b){return Math.abs(Date.parse(a)-Date.parse(b))/864e5}
+/* Pasangan transfer: jumlah berlawanan, rekening beda, tanggal paling jauh 7 hari (sisi masuk dan keluar bisa beda hari). Deskripsi sama dan tanggal terdekat diutamakan. */
+function balMate(r,list){var c=list.filter(function(x){return x!==r&&x.j==="Balance"&&x.r!==r.r&&r2(x.n)===r2(-r.n)&&dayDiff(x.t,r.t)<=7});
+  c.sort(function(a,b){return((a.d||"")===(r.d||"")?0:1)-((b.d||"")===(r.d||"")?0:1)||dayDiff(a.t,r.t)-dayDiff(b.t,r.t)});return c[0]||null}
 function partner(r){var a=allRows();if(r.g)return a.filter(function(x){return x!==r&&x.g===r.g})[0]||null;
-  var c=a.filter(function(x){return x!==r&&x.j==="Balance"&&!x.g&&x.t===r.t&&x.n===-r.n});return c.filter(function(x){return x.d===r.d})[0]||c[0]||null}
+  return balMate(r,a.filter(function(x){return !x.g}))}
 function rmRow(r,tch){var ym=r.t.slice(0,7);if(months[ym]){months[ym]=months[ym].filter(function(x){return x!==r});tch[ym]=1}}
 async function saveMonths(tch){var ks=Object.keys(tch);for(var i=0;i<ks.length;i++)await persist(ks[i])}
 function delTx(r){var tch={},pt=r.j==="Balance"?partner(r):null;if(r.cp)gsTomb(r);rmRow(r,tch);if(txEdit===r)txEdit=null;renderTx();sm((pt?"Hanya baris ini yang dihapus. Sisi lawan transfer ("+pt.r+") tetap ada.":"Transaksi dihapus.")+(r.cp?" Ikut dihapus di Google Sheets saat Sinkron.":""),true);saveMonths(tch)}
@@ -1493,7 +1497,7 @@ function accBlock(open){
   return d;
 }
 var setSub="tx";
-var APP_VER="v22 (sinkron dua arah)";
+var APP_VER="v23 (transfer beda tanggal)";
 function renderSub(){
   $("appVer").textContent="Versi app: "+APP_VER;
   var bar=$("setSub");bar.innerHTML="";
