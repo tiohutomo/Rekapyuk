@@ -37,6 +37,8 @@ html = replaceOnce(
   '<meta charset="utf-8">\n<script>window.RK_APK=1;window.RK_PDFJS="libs/pdfjs/";window.RK_TESS="libs/tesseract/";</script>'
 );
 fs.writeFileSync(path.join(www, "index.html"), html);
+copy(path.join(root, "..", "icon-192.png"), path.join(www, "icon-192.png"));
+copy(path.join(root, "..", "icon-512.png"), path.join(www, "icon-512.png"));
 
 copy(path.join(nm, "xlsx/dist/xlsx.full.min.js"), path.join(www, "libs/xlsx.full.min.js"));
 copy(path.join(nm, "pdfjs-dist/build/pdf.min.js"), path.join(www, "libs/pdfjs/pdf.min.js"));
