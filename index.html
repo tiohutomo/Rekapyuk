@@ -927,7 +927,13 @@ function showRevSummary(){
   m.textContent="Terbaca "+pending.length+" transaksi: "+nb+" baru"+(ndup?", "+ndup+" sudah terekap (tidak dicentang)":"")+(nU?", "+nU+" kembar di unggahan ini (cek sendiri)":"")+"."+(nd?" "+nd+" perlu kamu kelompokkan manual (warna merah).":(nb?" Semua yang baru sudah dikelompokkan, cek lalu simpan.":""));
   m.style.color=nd?"var(--neg)":"var(--pos)";
 }
-function ready(p){return p.j==="Balance"?(p.lawan===false||!!p.tuj):!!p.k}
+function invOk(p){if(p.j!=="Investasi"||!p.inv)return true;var t=0;for(var i=0;i<p.inv.length;i++){var x=p.inv[i];if(!x.r||!(r2(x.n)>0))return false;t+=r2(x.n)}return r2(t)<=r2(p.n)}
+function ready(p){return p.j==="Balance"?(p.lawan===false||!!p.tuj):(!!p.k&&invOk(p))}
+function grpRows(r){return r.g?allRows().filter(function(x){return x.g===r.g}):[r]}
+function isInvGrp(r){return !!r.g&&grpRows(r).some(function(x){return x.j==="Investasi"})}
+/* Rekening yang pernah jadi tujuan investasi didahulukan, lalu rekening lain */
+function invDests(ym,src){var c={};allRows().forEach(function(x){if(x.j==="Balance"&&x.n>0&&isInvGrp(x))c[x.r]=(c[x.r]||0)+1});
+  return cfg.acc.filter(function(a){return a.n!==src&&(actIn(a,ym)||c[a.n])}).map(function(a){return a.n}).sort(function(a,b){return(c[b]||0)-(c[a]||0)})}
 function renderRev(){
   showRevSummary();
   var l=$("revList");l.innerHTML="";
@@ -954,6 +960,19 @@ function renderRev(){
     if(p.j==="Balance"&&p.lawan!==false)r.append(sel([""].concat(withCur(accFor(p.t.slice(0,7)),p.tuj).filter(function(n){return n!==p.rek})),p.tuj,function(v){p.tuj=v;p.sel=!!v&&!p.dup;renderRev()}));
     else r.append(sel([""].concat(withCur(katFor(p.j,p.t.slice(0,7)),p.k)),p.k,function(v){p.k=v;p.sel=!!v&&!p.dup;renderRev()}));
     it.append(r);
+    if(p.j==="Investasi"){
+      if(!p.inv)p.inv=[{r:"",n:p.n}];
+      var ib=h("div",{class:"edbox",style:"margin-top:8px"},h("b",{text:"Masuk ke rekening investasi"}));
+      var dl=invDests(p.t.slice(0,7),p.rek),tot=0;
+      p.inv.forEach(function(x,ix){tot+=r2(x.n)||0;
+        var ni2=h("input",{type:"number",step:"0.01",value:x.n,"aria-label":"Jumlah ke rekening investasi"});ni2.onchange=function(){x.n=r2(ni2.value);p.sel=ready(p)&&!p.dup;renderRev()};
+        ib.append(h("div",{class:"row2",style:"margin-top:6px"},sel([""].concat(withCur(dl,x.r)),x.r,function(v){x.r=v;p.sel=ready(p)&&!p.dup;renderRev()}),ni2),
+          h("button",{class:"del",text:"Hapus tujuan ini",onclick:function(){p.inv.splice(ix,1);p.sel=ready(p)&&!p.dup;renderRev()}}))});
+      var sisa=r2(p.n-tot);
+      ib.append(h("div",{class:"m",style:sisa<0?"color:var(--neg);font-weight:700":"",text:!p.inv.length?"Tanpa rekening tujuan: hanya dicatat sebagai Investasi dari "+p.rek+".":sisa<0?"Jumlah tujuan melebihi Rp "+rp(p.n)+" (lebih Rp "+rp(-sisa)+").":sisa>0?"Selisih Rp "+rp(sisa)+" dicatat sebagai biaya admin (tetap di baris Investasi).":"Pas, tidak ada biaya admin."}),
+        h("button",{class:"del",text:"+ Tambah tujuan",onclick:function(){var t2=0;p.inv.forEach(function(x){t2+=r2(x.n)||0});p.inv.push({r:"",n:Math.max(0,r2(p.n-t2))});p.sel=false;renderRev()}}));
+      it.append(ib);
+    }
     if(p.j==="Balance"){
       var lw=h("input",{type:"checkbox","aria-label":"Catat juga di rekening lawan"});lw.checked=p.lawan!==false;
       lw.onchange=function(){p.lawan=lw.checked;p.sel=ready(p)&&!p.dup;renderRev()};
@@ -1005,6 +1024,9 @@ $("save").onclick=async function(){
       var rA={t:p.t,j:"Balance",k:"",n:-p.n,r:asal,d:dd||"transfer ke "+tuj,b:bk,g:g},rB={t:p.t,j:"Balance",k:"",n:p.n,r:tuj,d:dd||"transfer dari "+asal,b:bk,g:g};
       if(asal!==p.rek)rA.c=1;if(tuj!==p.rek)rB.c=1;rows.push(rA,rB);
       }
+    }else if(p.j==="Investasi"&&p.inv&&p.inv.length){
+      var gi=gid(),di2=(p.desc||"").trim();rows.push({t:p.t,j:p.j,k:p.k,n:p.n,r:p.rek,d:di2,b:p.ket0!=null?p.ket0:p.ket,g:gi});
+      p.inv.forEach(function(x){rows.push({t:p.t,j:"Balance",k:"",n:r2(x.n),r:x.r,d:di2||"investasi dari "+p.rek,g:gi,c:1})});
     }else rows.push({t:p.t,j:p.j,k:p.k,n:p.n,r:p.rek,d:(p.desc||"").trim(),b:p.ket0!=null?p.ket0:p.ket});
     if(p.man)rows.forEach(function(x){x.c=1});
     rows.forEach(function(r){var ym=r.t.slice(0,7);(months[ym]=months[ym]||[]).push(r);touched[ym]=1});
@@ -1227,6 +1249,9 @@ async function syncRun(P,st){
   Object.keys(P.dropEd).forEach(function(ed){allRows().filter(function(r){return r.ed===ed}).forEach(function(r){rmRow(r,tch)})});
   var nw=P.add.map(function(s){var x={t:s.t,j:s.j,k:s.k,n:r2(s.n),r:s.r,d:s.d,cp:1};return x});
   nw.forEach(function(x){if(x.j!=="Balance"||x.n>=0||x.g)return;var p=balMate(x,nw.filter(function(y){return !y.g}));if(p){x.g=p.g=gid()}});
+  /* Investasi dari laptop: baris Investasi + baris Balance plus di tanggal yang sama, total tujuan <= nominal dan selisih (biaya admin) maks 1% */
+  nw.forEach(function(x){if(x.j!=="Investasi"||x.g)return;var c=nw.filter(function(y){return !y.g&&y.j==="Balance"&&y.n>0&&y.t===x.t&&y.r!==x.r});
+    var t=c.reduce(function(a,y){return a+y.n},0);if(c.length&&r2(t)<=r2(x.n)&&x.n-t<=x.n*0.01){var g=gid();x.g=g;c.forEach(function(y){y.g=g})}});
   nw.forEach(function(x){var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
   var n=new Date();cfg.lastSync=isoDay(n)+"T"+("0"+n.getHours()).slice(-2)+":"+("0"+n.getMinutes()).slice(-2);
   await saveMonths(tch);await persist();
@@ -1239,18 +1264,23 @@ function dayDiff(a,b){return Math.abs(Date.parse(a)-Date.parse(b))/864e5}
 /* Pasangan transfer: jumlah berlawanan, rekening beda, tanggal paling jauh 7 hari (sisi masuk dan keluar bisa beda hari). Deskripsi sama dan tanggal terdekat diutamakan. */
 function balMate(r,list){var c=list.filter(function(x){return x!==r&&x.j==="Balance"&&x.r!==r.r&&r2(x.n)===r2(-r.n)&&dayDiff(x.t,r.t)<=7});
   c.sort(function(a,b){return((a.d||"")===(r.d||"")?0:1)-((b.d||"")===(r.d||"")?0:1)||dayDiff(a.t,r.t)-dayDiff(b.t,r.t)});return c[0]||null}
-function partner(r){var a=allRows();if(r.g)return a.filter(function(x){return x!==r&&x.g===r.g})[0]||null;
+function partner(r){var a=allRows();if(r.g)return a.filter(function(x){return x!==r&&x.g===r.g&&x.j==="Balance"&&r2(x.n)===r2(-r.n)})[0]||null;
   return balMate(r,a.filter(function(x){return !x.g}))}
 function rmRow(r,tch){var ym=r.t.slice(0,7);if(months[ym]){months[ym]=months[ym].filter(function(x){return x!==r});tch[ym]=1}}
 async function saveMonths(tch){var ks=Object.keys(tch);for(var i=0;i<ks.length;i++)await persist(ks[i])}
-function delTx(r){var tch={},pt=r.j==="Balance"?partner(r):null;if(r.cp)gsTomb(r);rmRow(r,tch);if(txEdit===r)txEdit=null;renderTx();sm((pt?"Hanya baris ini yang dihapus. Sisi lawan transfer ("+pt.r+") tetap ada.":"Transaksi dihapus.")+(r.cp?" Ikut dihapus di Google Sheets saat Sinkron.":""),true);saveMonths(tch)}
+function delTx(r){var tch={},pt=r.j==="Balance"?partner(r):null,ik=r.j==="Investasi"&&r.g?grpRows(r).filter(function(x){return x!==r}):[];
+  ik.forEach(function(x){if(x.cp)gsTomb(x);rmRow(x,tch)});if(ik.length&&!r.cp&&ik.some(function(x){return x.cp}))r.cp=0;
+  if(r.cp)gsTomb(r);rmRow(r,tch);if(ik.length){if(txEdit===r)txEdit=null;renderTx();sm("Investasi dihapus beserta "+ik.length+" baris ke rekening investasi."+(r.cp||ik.some(function(x){return x.cp})?" Ikut dihapus di Google Sheets saat Sinkron.":""),true);return saveMonths(tch)}if(txEdit===r)txEdit=null;renderTx();sm((pt?"Hanya baris ini yang dihapus. Sisi lawan transfer ("+pt.r+") tetap ada.":"Transaksi dihapus.")+(r.cp?" Ikut dihapus di Google Sheets saat Sinkron.":""),true);saveMonths(tch)}
 function txEditor(r){
   var pt=r.j==="Balance"?partner(r):null,accs=cfg.acc.filter(function(a){return actIn(a,r.t.slice(0,7))||a.n===r.r||(pt&&a.n===pt.r)}).map(function(a){return a.n});
   var st={t:r.t,j:r.j,k:r.k||"",n:Math.abs(r.n),d:r.d||"",rek:r.r,from:"",to:""};
+  var single=r.j==="Balance"&&!pt;st.arah=r.n<0?"keluar":"masuk";
   if(r.j==="Balance"){if(r.n<0){st.from=r.r;st.to=pt?pt.r:""}else{st.to=r.r;st.from=pt?pt.r:""}}
   var box=h("div",{class:"edbox"}),dyn=h("div",{});
   var ti=h("input",{type:"date",value:st.t,"aria-label":"Tanggal"}),ni=h("input",{type:"number",step:"0.01",value:st.n,"aria-label":"Jumlah"}),di=h("input",{value:st.d,"aria-label":"Deskripsi"});
   function paint(){dyn.innerHTML="";
+    if(st.j==="Balance"&&single){dyn.append(h("div",{class:"row2"},h("div",{},h("label",{text:"Rekening"}),sel(accs,st.rek,function(v){st.rek=v})),h("div",{},h("label",{text:"Arah"}),sel(["masuk","keluar"],st.arah,function(v){st.arah=v}))),
+      h("p",{class:"m",text:isInvGrp(r)?"Baris ini bagian dari pembelian investasi. Hanya baris ini yang diubah.":"Transfer satu sisi: hanya baris ini yang diubah."}));return}
     if(st.j==="Balance"){dyn.append(h("div",{class:"row2"},h("div",{},h("label",{text:"Dari rekening"}),sel([""].concat(accs),st.from,function(v){st.from=v})),h("div",{},h("label",{text:"Ke rekening"}),sel([""].concat(accs),st.to,function(v){st.to=v}))));
       dyn.append(h("p",{class:"m",text:pt?"Transfer ini tercatat di 2 baris (rekening asal dan tujuan). Keduanya ikut diubah.":"Transfer dicatat sebagai 2 baris: rekening asal (minus) dan tujuan (plus)."}))}
     else dyn.append(h("div",{class:"row2"},h("div",{},h("label",{text:"Kategori"}),sel([""].concat(withCur(katFor(st.j,(ti.value||r.t).slice(0,7)),st.k)),st.k,function(v){st.k=v})),h("div",{},h("label",{text:"Rekening"}),sel(accs,st.rek,function(v){st.rek=v}))))}
@@ -1265,14 +1295,16 @@ function txEditor(r){
       var t=ti.value,n=r2(ni.value),d=di.value.trim();
       if(!/^\d{4}-\d{2}-\d{2}$/.test(t))return sm("Tanggal belum benar.",false);
       if(!(n>0))return sm("Jumlah harus lebih dari 0.",false);
-      if(st.j==="Balance"){if(!st.from||!st.to)return sm("Pilih rekening asal dan tujuan transfer.",false);if(st.from===st.to)return sm("Rekening asal dan tujuan harus berbeda.",false)}
+      if(st.j==="Balance"&&single){}
+      else if(st.j==="Balance"){if(!st.from||!st.to)return sm("Pilih rekening asal dan tujuan transfer.",false);if(st.from===st.to)return sm("Rekening asal dan tujuan harus berbeda.",false)}
       else if(!st.k)return sm("Pilih kategori dulu.",false);
       var src=!r.c?r.r:(pt&&!pt.c?pt.r:null),tch={},nw=[],ed=gid();
       if(r.cp)gsTomb(r,ed);if(pt&&pt.cp)gsTomb(pt,ed);
       rmRow(r,tch);if(pt)rmRow(pt,tch);
-      if(st.j==="Balance"){var g=gid(),A={t:t,j:"Balance",k:"",n:-n,r:st.from,d:d||"transfer ke "+st.to,g:g},B={t:t,j:"Balance",k:"",n:n,r:st.to,d:d||"transfer dari "+st.from,g:g};
+      if(st.j==="Balance"&&single){var R1={t:t,j:"Balance",k:"",n:st.arah==="keluar"?-n:n,r:st.rek,d:d||r.d||"transfer"};if(r.g)R1.g=r.g;if(r.b)R1.b=r.b;nw.push(R1)}
+      else if(st.j==="Balance"){var g=gid(),A={t:t,j:"Balance",k:"",n:-n,r:st.from,d:d||"transfer ke "+st.to,g:g},B={t:t,j:"Balance",k:"",n:n,r:st.to,d:d||"transfer dari "+st.from,g:g};
         if(r.b){A.b=r.b;B.b=r.b}if(src&&st.from!==src)A.c=1;if(src&&st.to!==src)B.c=1;if(!src){A.c=1;B.c=1}nw.push(A,B)}
-      else{var R={t:t,j:st.j,k:st.k,n:n,r:st.rek,d:d||st.k};if(r.b)R.b=r.b;if(r.c&&st.rek===r.r)R.c=1;nw.push(R);var rkey=r.b?ruleKey(r.b):null;if(rkey)cfg.rules[rkey]=[st.j,st.k]}
+      else{var R={t:t,j:st.j,k:st.k,n:n,r:st.rek,d:d||st.k};if(r.b)R.b=r.b;if(r.g&&st.j==="Investasi")R.g=r.g;if(r.c&&st.rek===r.r)R.c=1;nw.push(R);var rkey=r.b?ruleKey(r.b):null;if(rkey)cfg.rules[rkey]=[st.j,st.k]}
       var wasCp=r.cp||(pt&&pt.cp);
       nw.forEach(function(x){if(wasCp)x.ed=ed;var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
       txEdit=null;renderTx();sm(wasCp?"Transaksi diubah. Perubahan dibawa ke Google Sheets saat Sinkron.":"Transaksi diubah.",true);await saveMonths(tch);
@@ -1497,7 +1529,7 @@ function accBlock(open){
   return d;
 }
 var setSub="tx";
-var APP_VER="v23 (transfer beda tanggal)";
+var APP_VER="v24 (investasi ke rekening tujuan)";
 function renderSub(){
   $("appVer").textContent="Versi app: "+APP_VER;
   var bar=$("setSub");bar.innerHTML="";
