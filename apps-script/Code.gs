@@ -18,6 +18,10 @@ function doGet(e) {
     try { return json_(periksa_(JSON.parse(p.names || '[]'), p.tgl)); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
+  if (p.aksi === 'daftar') {
+    try { return json_(daftar_()); }
+    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
+  }
   if (p.aksi === 'ambil') {
     try { return json_(ambil_(p.dari)); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
@@ -31,7 +35,7 @@ function doGet(e) {
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
   var sh = SpreadsheetApp.getActive().getSheetByName(CONFIG.SHEET);
-  return json_(sh ? { ok: true, versi: 8, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab "' + CONFIG.SHEET + '" tidak ditemukan.' });
+  return json_(sh ? { ok: true, versi: 9, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab "' + CONFIG.SHEET + '" tidak ditemukan.' });
 }
 
 function doPost(e) {
@@ -223,4 +227,54 @@ function hapus_(list) {
     return { ok: false, error: 'Gagal menghapus mulai baris ' + top + ': ' + String(err && err.message || err) };
   }
   return { ok: true, deleted: del.length, notFound: notFound };
+}
+
+// ---- Daftar rekening dan kategori (versi 9) ----
+// Dibaca dari tab Pengaturan: tabel "DAFTAR REKENING BANK" (kolom REKENING) dan tabel "KATEGORI" (satu kolom per jenis).
+function isiKolom_(vals, r, c) {
+  var out = [], kosong = 0;
+  for (var i = r + 1; i < vals.length && kosong < 5; i++) {
+    var x = String(vals[i][c] === undefined ? '' : vals[i][c]).trim();
+    if (!x) { kosong++; continue; }
+    kosong = 0; out.push(x);
+  }
+  return out;
+}
+function daftar_() {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Pengaturan');
+  if (!sh) return { ok: false, error: 'Tab "Pengaturan" tidak ditemukan.' };
+  var vals = sh.getDataRange().getValues(), rek = null, kat = {}, i, c, a, b;
+  var JENIS = { PENDAPATAN: 'Pendapatan', PENGELUARAN: 'Pengeluaran', TAGIHAN: 'Tagihan', TABUNGAN: 'Tabungan', INVESTASI: 'Investasi', CICILAN: 'Cicilan' };
+  for (i = 0; i < vals.length && !rek; i++) for (c = 0; c < vals[i].length && !rek; c++) {
+    if (String(vals[i][c]).toUpperCase().indexOf('DAFTAR REKENING') < 0) continue;
+    for (a = i + 1; a <= i + 5 && a < vals.length && !rek; a++) for (b = Math.max(0, c - 3); b <= c + 3 && b < vals[a].length; b++) {
+      if (String(vals[a][b]).trim().toUpperCase() === 'REKENING') { rek = isiKolom_(vals, a, b); break; }
+    }
+  }
+  for (i = 0; i < vals.length; i++) {
+    var hits = 0;
+    for (c = 0; c < vals[i].length; c++) if (JENIS[String(vals[i][c]).trim().toUpperCase()]) hits++;
+    if (hits < 3) continue;
+    for (c = 0; c < vals[i].length; c++) {
+      var j = JENIS[String(vals[i][c]).trim().toUpperCase()];
+      if (j) kat[j] = isiKolom_(vals, i, c);
+    }
+    break;
+  }
+  if (!rek) return { ok: false, error: 'Tabel DAFTAR REKENING BANK tidak ditemukan di tab Pengaturan.' };
+  if (!Object.keys(kat).length) return { ok: false, error: 'Tabel KATEGORI tidak ditemukan di tab Pengaturan.' };
+  // Saldo awal (kalau ada kolom SALDO AWAL di tabel tab Rekening).
+  var awal = {}, shR = ss.getSheetByName('Rekening');
+  if (shR) {
+    var rv = shR.getDataRange().getValues(), t = cariTabelRekening_(rv);
+    if (t) {
+      var ka = -1;
+      for (c = 0; c < rv[t.hr].length; c++) if (String(rv[t.hr][c]).trim().toUpperCase() === 'SALDO AWAL') { ka = c; break; }
+      if (ka >= 0) for (i = t.hr + 1; i < rv.length; i++) {
+        var nm = String(rv[i][t.hc] || '').trim(); if (!nm) break;
+        if (typeof rv[i][ka] === 'number') awal[nm] = rv[i][ka];
+      }
+    }
+  }
+  return { ok: true, rekening: rek, kategori: kat, saldoAwal: awal };
 }
