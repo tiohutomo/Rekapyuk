@@ -18,12 +18,20 @@ function doGet(e) {
     try { return json_(periksa_(JSON.parse(p.names || '[]'), p.tgl)); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
+  if (p.aksi === 'ambil') {
+    try { return json_(ambil_(p.dari)); }
+    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
+  }
+  if (p.aksi === 'hapus') {
+    try { return json_(hapus_(JSON.parse(p.rows || '[]'))); }
+    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
+  }
   if (p.rows) {
     try { return json_(tambah_(JSON.parse(p.rows))); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
   var sh = SpreadsheetApp.getActive().getSheetByName(CONFIG.SHEET);
-  return json_(sh ? { ok: true, versi: 7, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab "' + CONFIG.SHEET + '" tidak ditemukan.' });
+  return json_(sh ? { ok: true, versi: 8, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab "' + CONFIG.SHEET + '" tidak ditemukan.' });
 }
 
 function doPost(e) {
@@ -151,4 +159,68 @@ function periksa_(names, tgl) {
   }
   SpreadsheetApp.flush();
   return { ok: true, updated: updated, dilewati: dilewati };
+}
+
+// ---- Sinkron (versi 8) ----
+// Membaca tab Transaksi: kolom Tanggal, Transaksi, Kategori, Jumlah, Rekening, dan Deskripsi.
+function bacaTransaksi_() {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(CONFIG.SHEET);
+  if (!sh) throw new Error('Tab "' + CONFIG.SHEET + '" tidak ditemukan.');
+  var tz = ss.getSpreadsheetTimeZone(), from = CONFIG.HEADER_ROW + 1, count = sh.getMaxRows() - CONFIG.HEADER_ROW;
+  var vals = sh.getRange(from, CONFIG.COL_TANGGAL, count, 5).getValues();
+  var last = 0, i;
+  for (i = 0; i < vals.length; i++) if (vals[i][0] !== '' && vals[i][3] !== '') last = i + 1;
+  var desc = last ? sh.getRange(from, CONFIG.COL_DESKRIPSI, last, 1).getValues() : [];
+  var out = [];
+  for (i = 0; i < last; i++) {
+    var v = vals[i];
+    if (!(v[0] instanceof Date) || v[3] === '' || isNaN(Number(v[3]))) continue;
+    out.push({ i: i, t: Utilities.formatDate(v[0], tz, 'yyyy-MM-dd'), j: String(v[1]).trim(), k: String(v[2]).trim(),
+      n: Math.round(Number(v[3]) * 100) / 100, r: String(v[4]).trim(), d: String(desc[i][0]).trim() });
+  }
+  return { sh: sh, from: from, last: last, rows: out };
+}
+
+function ambil_(dari) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dari || '')) return { ok: false, error: 'Tanggal awal tidak valid.' };
+  var b = bacaTransaksi_();
+  return { ok: true, rows: b.rows.filter(function (x) { return x.t >= dari; }).map(function (x) { return { t: x.t, j: x.j, k: x.k, n: x.n, r: x.r, d: x.d }; }) };
+}
+
+// Menghapus baris yang cocok. Baris di bawahnya digeser naik (hanya kolom data; rumus di kolom lain tidak disentuh).
+function hapus_(list) {
+  if (!list.length) return { ok: true, deleted: 0, notFound: 0 };
+  var b = bacaTransaksi_(), sh = b.sh, used = {}, del = [], notFound = 0;
+  var key = function (x) { return [x.t, x.j, Math.round(Number(x.n) * 100) / 100, String(x.r).trim()].join('|'); };
+  var full = function (x) { return [key(x), String(x.k || '').trim(), String(x.d || '').trim()].join('|'); };
+  list.forEach(function (x) {
+    var hit = null;
+    b.rows.some(function (y) { if (!used[y.i] && full(y) === full(x)) { hit = y; return true; } return false; });
+    if (!hit) b.rows.some(function (y) { if (!used[y.i] && key(y) === key(x)) { hit = y; return true; } return false; });
+    if (hit) { used[hit.i] = 1; del.push(hit.i); } else notFound++;
+  });
+  if (!del.length) return { ok: true, deleted: 0, notFound: notFound };
+  del.sort(function (a, c) { return a - c; });
+  var first = del[0], n = b.last - first, top = b.from + first;
+  var rD = sh.getRange(top, CONFIG.COL_TANGGAL, n, 5), rX = sh.getRange(top, CONFIG.COL_DESKRIPSI, n, 1);
+  var mix = function (r) { var v = r.getValues(), f = r.getFormulas(); return v.map(function (row, a) { return row.map(function (c, k) { return f[a][k] || c; }); }); };
+  var vD = mix(rD), vX = mix(rX), keepD = [], keepX = [];
+  for (var a = 0; a < n; a++) { if (used[first + a]) continue; keepD.push(vD[a]); keepX.push(vX[a]); }
+  try {
+    if (keepD.length) {
+      // Dua tahap seperti saat menambah: Tanggal + Transaksi dulu, lalu Kategori + Jumlah + Rekening.
+      sh.getRange(top, CONFIG.COL_TANGGAL, keepD.length, 2).setValues(keepD.map(function (r) { return [r[0], r[1]]; }));
+      SpreadsheetApp.flush();
+      var tulis2 = function () { sh.getRange(top, CONFIG.COL_TANGGAL + 2, keepD.length, 3).setValues(keepD.map(function (r) { return [r[2], r[3], r[4]]; })); SpreadsheetApp.flush(); };
+      try { tulis2(); } catch (e1) { Utilities.sleep(1500); tulis2(); }
+      sh.getRange(top, CONFIG.COL_DESKRIPSI, keepX.length, 1).setValues(keepX);
+    }
+    var sisa = top + keepD.length;
+    sh.getRange(sisa, CONFIG.COL_TANGGAL, del.length, 5).clearContent();
+    sh.getRange(sisa, CONFIG.COL_DESKRIPSI, del.length, 1).clearContent();
+    SpreadsheetApp.flush();
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus mulai baris ' + top + ': ' + String(err && err.message || err) };
+  }
+  return { ok: true, deleted: del.length, notFound: notFound };
 }
