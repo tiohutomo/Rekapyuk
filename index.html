@@ -140,6 +140,7 @@ summary{font-weight:700;cursor:pointer;min-height:32px}
 
 <section id="v-tx" hidden>
   <div class="card">
+    <div id="syncBox"></div>
     <div class="fg">
       <div><label for="fY">Tahun</label><select id="fY"></select></div>
       <div><label for="fM">Bulan</label><select id="fM"></select></div>
@@ -1051,7 +1052,7 @@ function barCard(title,items,col){
   return c;
 }
 function renderTx(){
-  var all=allRows(),l=$("txList"),sm2=$("txSum");l.innerHTML="";sm2.innerHTML="";$("txChart").innerHTML="";$("gsBox").innerHTML="";
+  var all=allRows(),l=$("txList"),sm2=$("txSum");l.innerHTML="";sm2.innerHTML="";$("txChart").innerHTML="";$("gsBox").innerHTML="";renderSync();
   var years=[];all.forEach(function(r){var y=r.t.slice(0,4);if(years.indexOf(y)<0)years.push(y)});years.sort().reverse();
   if(!flt.init&&all.length){var mx="";all.forEach(function(r){if(r.t>mx)mx=r.t});flt.y=mx.slice(0,4);flt.m=mx.slice(5,7);flt.init=true}
   opts($("fY"),[["","Semua tahun"]].concat(years.map(function(y){return[y,y]})),flt.y);
@@ -1086,7 +1087,6 @@ function renderTx(){
       barCard("Rincian Pengeluaran",grp(function(r){return r.j==="Pengeluaran"?nk(r):null}),"#ee8f8a"),
       barCard("Rincian Alokasi",grp(function(r){return r.j!=="Pendapatan"&&r.j!=="Balance"?r.j:null}))));
   }
-  renderGs(rows);
   if(!rows.length){l.append(h("p",{class:"empty",text:"Tidak ada transaksi yang cocok dengan filter."}));return}
   rows.forEach(function(r){
     var e=eff(r);
@@ -1098,13 +1098,13 @@ function renderTx(){
     l.append(row);
   });
 }
-var txEdit=null,gsOnlyNew=true;
+var txEdit=null;
 var MI={Jan:1,Feb:2,Mar:3,Apr:4,May:5,Mei:5,Jun:6,Jul:7,Aug:8,Agu:8,Agt:8,Sep:9,Oct:10,Okt:10,Nov:11,Dec:12,Des:12};
 function serial(iso){var p=iso.split("-");return Date.UTC(+p[0],+p[1]-1,+p[2])/864e5+25569}
 function pDate(s){var m=String(s||"").trim().match(/^(\d{1,2})\s+([A-Za-z]{3})[A-Za-z]*\s+(\d{4})$/);if(!m)return"";var k=m[2].charAt(0).toUpperCase()+m[2].slice(1,3).toLowerCase();if(!MI[k])return"";return m[3]+"-"+("0"+MI[k]).slice(-2)+"-"+("0"+m[1]).slice(-2)}
 function pNum(s){s=String(s||"").trim();var neg=/^\(.*\)$/.test(s)||/^-/.test(s);s=s.replace(/[^0-9.,]/g,"");if(/,\d{1,2}$/.test(s))s=s.replace(/\./g,"").replace(",",".");else s=s.replace(/,/g,"");var n=r2(s);return neg?-n:n}
 function mpl(res){var p=res&&res.payload;if(typeof p==="string"){try{p=JSON.parse(p)}catch(e){p=null}}return p||{}}
-var GS_CODE="// rekapyuk -> Google Sheets (Merkuri). Tempel di Extensions > Apps Script pada spreadsheet-mu.\n// Ganti KODE_RAHASIA dengan kata bebas, lalu isi kata yang sama di aplikasi (Setup > Google Sheets).\nvar KODE_RAHASIA = 'ganti-kode-ini';\nvar CONFIG = { SHEET: 'Transaksi', HEADER_ROW: 7, COL_TANGGAL: 4, COL_DESKRIPSI: 51 };\n\nfunction json_(o) {\n  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction doGet(e) {\n  var p = (e && e.parameter) || {};\n  if (p.token !== KODE_RAHASIA) return json_({ ok: false, error: 'Kode rahasia salah.' });\n  if (p.aksi === 'saldo') {\n    try { return json_(saldoRekening_()); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.aksi === 'periksa') {\n    try { return json_(periksa_(JSON.parse(p.names || '[]'), p.tgl)); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.rows) {\n    try { return json_(tambah_(JSON.parse(p.rows))); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  var sh = SpreadsheetApp.getActive().getSheetByName(CONFIG.SHEET);\n  return json_(sh ? { ok: true, versi: 7, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab \"' + CONFIG.SHEET + '\" tidak ditemukan.' });\n}\n\nfunction doPost(e) {\n  try {\n    var body = JSON.parse(e.postData.contents);\n    if (body.token !== KODE_RAHASIA) return json_({ ok: false, error: 'Kode rahasia salah.' });\n    return json_(tambah_(body.rows || []));\n  } catch (err) {\n    return json_({ ok: false, error: String(err && err.message || err) });\n  }\n}\n\nfunction tambah_(rows) {\n  if (!rows.length) return { ok: false, error: 'Tidak ada transaksi.' };\n  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(CONFIG.SHEET);\n  if (!sh) return { ok: false, error: 'Tab \"' + CONFIG.SHEET + '\" tidak ditemukan.' };\n  var tz = ss.getSpreadsheetTimeZone();\n\n  var from = CONFIG.HEADER_ROW + 1;\n  var count = sh.getMaxRows() - CONFIG.HEADER_ROW;\n  var vals = sh.getRange(from, CONFIG.COL_TANGGAL, count, 5).getValues();\n  var last = 0, have = {};\n  for (var i = 0; i < vals.length; i++) {\n    var v = vals[i];\n    if (v[0] === '' || v[3] === '') continue; // baris dianggap terisi kalau Tanggal dan Jumlah ada; baris setengah jadi akan ditimpa\n    last = i + 1;\n    if (v[0] instanceof Date) {\n      var k = [Utilities.formatDate(v[0], tz, 'yyyy-MM-dd'), String(v[1]).trim(), Number(v[3]), String(v[4]).trim()].join('|');\n      have[k] = (have[k] || 0) + 1;\n    }\n  }\n\n  var send = [], skipped = 0;\n  rows.forEach(function (r) {\n    var k = [r.t, r.j, Number(r.n), r.r].join('|');\n    if (have[k]) { have[k]--; skipped++; } else send.push(r);\n  });\n\n  var start = from + last;\n  if (send.length) {\n    if (start + send.length - 1 > sh.getMaxRows()) return { ok: false, error: 'Baris di tab Transaksi tidak cukup.' };\n    var ab = [], cc = [], desc = [];\n    send.forEach(function (r) {\n      // Tanggal dibuat di zona waktu SPREADSHEET (bukan zona proyek skrip) supaya tidak bergeser sehari.\n      ab.push([Utilities.parseDate(r.t, tz, 'yyyy-MM-dd'), r.j]);\n      cc.push([r.k || '', Number(r.n), r.r]);\n      desc.push([r.d || '']);\n    });\n    try {\n      // Dropdown Kategori bergantung pada kolom Transaksi, jadi tulis dua tahap:\n      // 1) Tanggal + Transaksi, 2) Kategori + Jumlah + Rekening (setelah daftar kategori baris itu terbentuk).\n      sh.getRange(start, CONFIG.COL_TANGGAL, send.length, 2).setValues(ab);\n      SpreadsheetApp.flush();\n      var tulis2 = function () {\n        sh.getRange(start, CONFIG.COL_TANGGAL + 2, send.length, 3).setValues(cc);\n        SpreadsheetApp.flush();\n      };\n      try { tulis2(); } catch (e1) { Utilities.sleep(1500); tulis2(); }\n      sh.getRange(start, CONFIG.COL_DESKRIPSI, send.length, 1).setValues(desc);\n      SpreadsheetApp.flush();\n    } catch (err) {\n      return { ok: false, error: 'Gagal menulis mulai baris ' + start + ': ' + String(err && err.message || err) };\n    }\n  }\n  return { ok: true, sent: send.length, skipped: skipped, firstRow: send.length ? start : 0, lastRow: send.length ? start + send.length - 1 : 0 };\n}\n\n// Mencari baris judul tabel REKENING (kolom REKENING dan SALDO SAAT INI) di tab Rekening.\nfunction cariTabelRekening_(vals) {\n  for (var i = 0; i < vals.length; i++) {\n    for (var c = 0; c < vals[i].length - 1; c++) {\n      if (String(vals[i][c]).trim().toUpperCase() !== 'REKENING') continue;\n      for (var d = c + 1; d <= c + 3 && d < vals[i].length; d++) {\n        if (String(vals[i][d]).trim().toUpperCase() === 'SALDO SAAT INI') return { hr: i, hc: c };\n      }\n    }\n  }\n  return null;\n}\n\n// Membaca daftar \"SALDO SAAT INI\" per rekening dari tab Rekening.\nfunction saldoRekening_() {\n  var sh = SpreadsheetApp.getActive().getSheetByName('Rekening');\n  if (!sh) return { ok: false, error: 'Tab \"Rekening\" tidak ditemukan.' };\n  var vals = sh.getDataRange().getValues(), t = cariTabelRekening_(vals), i, c;\n  if (!t) return { ok: false, error: 'Tabel REKENING / SALDO SAAT INI tidak ditemukan di tab Rekening.' };\n  var out = [];\n  for (i = t.hr + 1; i < vals.length; i++) {\n    var nama = String(vals[i][t.hc] || '').trim();\n    if (!nama) break;\n    var saldo = null;\n    for (c = t.hc + 1; c <= t.hc + 4 && c < vals[i].length; c++) {\n      if (typeof vals[i][c] === 'number') { saldo = vals[i][c]; break; }\n    }\n    out.push({ n: nama, saldo: saldo === null ? 0 : saldo });\n  }\n  return { ok: true, rekening: out };\n}\n\n// Menulis tanggal ke kolom \"TERAKHIR DIPERIKSA\" untuk rekening yang saldonya sama.\n// Sel yang berisi catatan teks (bukan tanggal) dilewati supaya catatanmu tidak tertimpa.\nfunction periksa_(names, tgl) {\n  var sh = SpreadsheetApp.getActive().getSheetByName('Rekening');\n  if (!sh) return { ok: false, error: 'Tab \"Rekening\" tidak ditemukan.' };\n  var m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(tgl || '');\n  if (!m) return { ok: false, error: 'Tanggal tidak valid.' };\n  var tanggal = Utilities.parseDate(tgl, SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); // zona waktu spreadsheet, bukan zona proyek skrip\n  var vals = sh.getDataRange().getValues(), t = cariTabelRekening_(vals);\n  if (!t) return { ok: false, error: 'Tabel REKENING tidak ditemukan di tab Rekening.' };\n  var kol = -1, c;\n  for (c = 0; c < vals[t.hr].length; c++) {\n    if (String(vals[t.hr][c]).trim().toUpperCase() === 'TERAKHIR DIPERIKSA') { kol = c; break; }\n  }\n  if (kol < 0) return { ok: false, error: 'Kolom TERAKHIR DIPERIKSA tidak ditemukan.' };\n  var want = {}; names.forEach(function (n) { want[String(n).trim().toLowerCase()] = 1; });\n  var updated = 0, dilewati = [];\n  for (var i = t.hr + 1; i < vals.length; i++) {\n    var nama = String(vals[i][t.hc] || '').trim();\n    if (!nama) break;\n    if (!want[nama.toLowerCase()]) continue;\n    var cur = vals[i][kol];\n    if (cur !== '' && !(cur instanceof Date)) { dilewati.push(nama); continue; }\n    sh.getRange(i + 1, kol + 1).setValue(tanggal);\n    updated++;\n  }\n  SpreadsheetApp.flush();\n  return { ok: true, updated: updated, dilewati: dilewati };\n}\n";
+var GS_CODE="// rekapyuk -> Google Sheets (Merkuri). Tempel di Extensions > Apps Script pada spreadsheet-mu.\n// Ganti KODE_RAHASIA dengan kata bebas, lalu isi kata yang sama di aplikasi (Setup > Google Sheets).\nvar KODE_RAHASIA = 'ganti-kode-ini';\nvar CONFIG = { SHEET: 'Transaksi', HEADER_ROW: 7, COL_TANGGAL: 4, COL_DESKRIPSI: 51 };\n\nfunction json_(o) {\n  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction doGet(e) {\n  var p = (e && e.parameter) || {};\n  if (p.token !== KODE_RAHASIA) return json_({ ok: false, error: 'Kode rahasia salah.' });\n  if (p.aksi === 'saldo') {\n    try { return json_(saldoRekening_()); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.aksi === 'periksa') {\n    try { return json_(periksa_(JSON.parse(p.names || '[]'), p.tgl)); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.aksi === 'ambil') {\n    try { return json_(ambil_(p.dari)); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.aksi === 'hapus') {\n    try { return json_(hapus_(JSON.parse(p.rows || '[]'))); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  if (p.rows) {\n    try { return json_(tambah_(JSON.parse(p.rows))); }\n    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }\n  }\n  var sh = SpreadsheetApp.getActive().getSheetByName(CONFIG.SHEET);\n  return json_(sh ? { ok: true, versi: 8, sheet: SpreadsheetApp.getActive().getName() } : { ok: false, error: 'Tab \"' + CONFIG.SHEET + '\" tidak ditemukan.' });\n}\n\nfunction doPost(e) {\n  try {\n    var body = JSON.parse(e.postData.contents);\n    if (body.token !== KODE_RAHASIA) return json_({ ok: false, error: 'Kode rahasia salah.' });\n    return json_(tambah_(body.rows || []));\n  } catch (err) {\n    return json_({ ok: false, error: String(err && err.message || err) });\n  }\n}\n\nfunction tambah_(rows) {\n  if (!rows.length) return { ok: false, error: 'Tidak ada transaksi.' };\n  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(CONFIG.SHEET);\n  if (!sh) return { ok: false, error: 'Tab \"' + CONFIG.SHEET + '\" tidak ditemukan.' };\n  var tz = ss.getSpreadsheetTimeZone();\n\n  var from = CONFIG.HEADER_ROW + 1;\n  var count = sh.getMaxRows() - CONFIG.HEADER_ROW;\n  var vals = sh.getRange(from, CONFIG.COL_TANGGAL, count, 5).getValues();\n  var last = 0, have = {};\n  for (var i = 0; i < vals.length; i++) {\n    var v = vals[i];\n    if (v[0] === '' || v[3] === '') continue; // baris dianggap terisi kalau Tanggal dan Jumlah ada; baris setengah jadi akan ditimpa\n    last = i + 1;\n    if (v[0] instanceof Date) {\n      var k = [Utilities.formatDate(v[0], tz, 'yyyy-MM-dd'), String(v[1]).trim(), Number(v[3]), String(v[4]).trim()].join('|');\n      have[k] = (have[k] || 0) + 1;\n    }\n  }\n\n  var send = [], skipped = 0;\n  rows.forEach(function (r) {\n    var k = [r.t, r.j, Number(r.n), r.r].join('|');\n    if (have[k]) { have[k]--; skipped++; } else send.push(r);\n  });\n\n  var start = from + last;\n  if (send.length) {\n    if (start + send.length - 1 > sh.getMaxRows()) return { ok: false, error: 'Baris di tab Transaksi tidak cukup.' };\n    var ab = [], cc = [], desc = [];\n    send.forEach(function (r) {\n      // Tanggal dibuat di zona waktu SPREADSHEET (bukan zona proyek skrip) supaya tidak bergeser sehari.\n      ab.push([Utilities.parseDate(r.t, tz, 'yyyy-MM-dd'), r.j]);\n      cc.push([r.k || '', Number(r.n), r.r]);\n      desc.push([r.d || '']);\n    });\n    try {\n      // Dropdown Kategori bergantung pada kolom Transaksi, jadi tulis dua tahap:\n      // 1) Tanggal + Transaksi, 2) Kategori + Jumlah + Rekening (setelah daftar kategori baris itu terbentuk).\n      sh.getRange(start, CONFIG.COL_TANGGAL, send.length, 2).setValues(ab);\n      SpreadsheetApp.flush();\n      var tulis2 = function () {\n        sh.getRange(start, CONFIG.COL_TANGGAL + 2, send.length, 3).setValues(cc);\n        SpreadsheetApp.flush();\n      };\n      try { tulis2(); } catch (e1) { Utilities.sleep(1500); tulis2(); }\n      sh.getRange(start, CONFIG.COL_DESKRIPSI, send.length, 1).setValues(desc);\n      SpreadsheetApp.flush();\n    } catch (err) {\n      return { ok: false, error: 'Gagal menulis mulai baris ' + start + ': ' + String(err && err.message || err) };\n    }\n  }\n  return { ok: true, sent: send.length, skipped: skipped, firstRow: send.length ? start : 0, lastRow: send.length ? start + send.length - 1 : 0 };\n}\n\n// Mencari baris judul tabel REKENING (kolom REKENING dan SALDO SAAT INI) di tab Rekening.\nfunction cariTabelRekening_(vals) {\n  for (var i = 0; i < vals.length; i++) {\n    for (var c = 0; c < vals[i].length - 1; c++) {\n      if (String(vals[i][c]).trim().toUpperCase() !== 'REKENING') continue;\n      for (var d = c + 1; d <= c + 3 && d < vals[i].length; d++) {\n        if (String(vals[i][d]).trim().toUpperCase() === 'SALDO SAAT INI') return { hr: i, hc: c };\n      }\n    }\n  }\n  return null;\n}\n\n// Membaca daftar \"SALDO SAAT INI\" per rekening dari tab Rekening.\nfunction saldoRekening_() {\n  var sh = SpreadsheetApp.getActive().getSheetByName('Rekening');\n  if (!sh) return { ok: false, error: 'Tab \"Rekening\" tidak ditemukan.' };\n  var vals = sh.getDataRange().getValues(), t = cariTabelRekening_(vals), i, c;\n  if (!t) return { ok: false, error: 'Tabel REKENING / SALDO SAAT INI tidak ditemukan di tab Rekening.' };\n  var out = [];\n  for (i = t.hr + 1; i < vals.length; i++) {\n    var nama = String(vals[i][t.hc] || '').trim();\n    if (!nama) break;\n    var saldo = null;\n    for (c = t.hc + 1; c <= t.hc + 4 && c < vals[i].length; c++) {\n      if (typeof vals[i][c] === 'number') { saldo = vals[i][c]; break; }\n    }\n    out.push({ n: nama, saldo: saldo === null ? 0 : saldo });\n  }\n  return { ok: true, rekening: out };\n}\n\n// Menulis tanggal ke kolom \"TERAKHIR DIPERIKSA\" untuk rekening yang saldonya sama.\n// Sel yang berisi catatan teks (bukan tanggal) dilewati supaya catatanmu tidak tertimpa.\nfunction periksa_(names, tgl) {\n  var sh = SpreadsheetApp.getActive().getSheetByName('Rekening');\n  if (!sh) return { ok: false, error: 'Tab \"Rekening\" tidak ditemukan.' };\n  var m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(tgl || '');\n  if (!m) return { ok: false, error: 'Tanggal tidak valid.' };\n  var tanggal = Utilities.parseDate(tgl, SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd'); // zona waktu spreadsheet, bukan zona proyek skrip\n  var vals = sh.getDataRange().getValues(), t = cariTabelRekening_(vals);\n  if (!t) return { ok: false, error: 'Tabel REKENING tidak ditemukan di tab Rekening.' };\n  var kol = -1, c;\n  for (c = 0; c < vals[t.hr].length; c++) {\n    if (String(vals[t.hr][c]).trim().toUpperCase() === 'TERAKHIR DIPERIKSA') { kol = c; break; }\n  }\n  if (kol < 0) return { ok: false, error: 'Kolom TERAKHIR DIPERIKSA tidak ditemukan.' };\n  var want = {}; names.forEach(function (n) { want[String(n).trim().toLowerCase()] = 1; });\n  var updated = 0, dilewati = [];\n  for (var i = t.hr + 1; i < vals.length; i++) {\n    var nama = String(vals[i][t.hc] || '').trim();\n    if (!nama) break;\n    if (!want[nama.toLowerCase()]) continue;\n    var cur = vals[i][kol];\n    if (cur !== '' && !(cur instanceof Date)) { dilewati.push(nama); continue; }\n    sh.getRange(i + 1, kol + 1).setValue(tanggal);\n    updated++;\n  }\n  SpreadsheetApp.flush();\n  return { ok: true, updated: updated, dilewati: dilewati };\n}\n\n// ---- Sinkron (versi 8) ----\n// Membaca tab Transaksi: kolom Tanggal, Transaksi, Kategori, Jumlah, Rekening, dan Deskripsi.\nfunction bacaTransaksi_() {\n  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(CONFIG.SHEET);\n  if (!sh) throw new Error('Tab \"' + CONFIG.SHEET + '\" tidak ditemukan.');\n  var tz = ss.getSpreadsheetTimeZone(), from = CONFIG.HEADER_ROW + 1, count = sh.getMaxRows() - CONFIG.HEADER_ROW;\n  var vals = sh.getRange(from, CONFIG.COL_TANGGAL, count, 5).getValues();\n  var last = 0, i;\n  for (i = 0; i < vals.length; i++) if (vals[i][0] !== '' && vals[i][3] !== '') last = i + 1;\n  var desc = last ? sh.getRange(from, CONFIG.COL_DESKRIPSI, last, 1).getValues() : [];\n  var out = [];\n  for (i = 0; i < last; i++) {\n    var v = vals[i];\n    if (!(v[0] instanceof Date) || v[3] === '' || isNaN(Number(v[3]))) continue;\n    out.push({ i: i, t: Utilities.formatDate(v[0], tz, 'yyyy-MM-dd'), j: String(v[1]).trim(), k: String(v[2]).trim(),\n      n: Math.round(Number(v[3]) * 100) / 100, r: String(v[4]).trim(), d: String(desc[i][0]).trim() });\n  }\n  return { sh: sh, from: from, last: last, rows: out };\n}\n\nfunction ambil_(dari) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dari || '')) return { ok: false, error: 'Tanggal awal tidak valid.' };\n  var b = bacaTransaksi_();\n  return { ok: true, rows: b.rows.filter(function (x) { return x.t >= dari; }).map(function (x) { return { t: x.t, j: x.j, k: x.k, n: x.n, r: x.r, d: x.d }; }) };\n}\n\n// Menghapus baris yang cocok. Baris di bawahnya digeser naik (hanya kolom data; rumus di kolom lain tidak disentuh).\nfunction hapus_(list) {\n  if (!list.length) return { ok: true, deleted: 0, notFound: 0 };\n  var b = bacaTransaksi_(), sh = b.sh, used = {}, del = [], notFound = 0;\n  var key = function (x) { return [x.t, x.j, Math.round(Number(x.n) * 100) / 100, String(x.r).trim()].join('|'); };\n  var full = function (x) { return [key(x), String(x.k || '').trim(), String(x.d || '').trim()].join('|'); };\n  list.forEach(function (x) {\n    var hit = null;\n    b.rows.some(function (y) { if (!used[y.i] && full(y) === full(x)) { hit = y; return true; } return false; });\n    if (!hit) b.rows.some(function (y) { if (!used[y.i] && key(y) === key(x)) { hit = y; return true; } return false; });\n    if (hit) { used[hit.i] = 1; del.push(hit.i); } else notFound++;\n  });\n  if (!del.length) return { ok: true, deleted: 0, notFound: notFound };\n  del.sort(function (a, c) { return a - c; });\n  var first = del[0], n = b.last - first, top = b.from + first;\n  var rD = sh.getRange(top, CONFIG.COL_TANGGAL, n, 5), rX = sh.getRange(top, CONFIG.COL_DESKRIPSI, n, 1);\n  var mix = function (r) { var v = r.getValues(), f = r.getFormulas(); return v.map(function (row, a) { return row.map(function (c, k) { return f[a][k] || c; }); }); };\n  var vD = mix(rD), vX = mix(rX), keepD = [], keepX = [];\n  for (var a = 0; a < n; a++) { if (used[first + a]) continue; keepD.push(vD[a]); keepX.push(vX[a]); }\n  try {\n    if (keepD.length) {\n      // Dua tahap seperti saat menambah: Tanggal + Transaksi dulu, lalu Kategori + Jumlah + Rekening.\n      sh.getRange(top, CONFIG.COL_TANGGAL, keepD.length, 2).setValues(keepD.map(function (r) { return [r[0], r[1]]; }));\n      SpreadsheetApp.flush();\n      var tulis2 = function () { sh.getRange(top, CONFIG.COL_TANGGAL + 2, keepD.length, 3).setValues(keepD.map(function (r) { return [r[2], r[3], r[4]]; })); SpreadsheetApp.flush(); };\n      try { tulis2(); } catch (e1) { Utilities.sleep(1500); tulis2(); }\n      sh.getRange(top, CONFIG.COL_DESKRIPSI, keepX.length, 1).setValues(keepX);\n    }\n    var sisa = top + keepD.length;\n    sh.getRange(sisa, CONFIG.COL_TANGGAL, del.length, 5).clearContent();\n    sh.getRange(sisa, CONFIG.COL_DESKRIPSI, del.length, 1).clearContent();\n    SpreadsheetApp.flush();\n  } catch (err) {\n    return { ok: false, error: 'Gagal menghapus mulai baris ' + top + ': ' + String(err && err.message || err) };\n  }\n  return { ok: true, deleted: del.length, notFound: notFound };\n}\n";
 async function gsCall(url,method,body){
   var cap=window.Capacitor,H=cap&&cap.isNativePlatform&&cap.isNativePlatform()&&cap.Plugins&&cap.Plugins.CapacitorHttp;
   if(H){var r=await H.request({url:url,method:method,headers:method==="POST"?{"Content-Type":"text/plain;charset=utf-8"}:{},data:method==="POST"?body:undefined,responseType:"text",connectTimeout:30000,readTimeout:60000});return{status:r.status,text:typeof r.data==="string"?r.data:JSON.stringify(r.data)}}
@@ -1116,47 +1116,122 @@ function gsParse(r){
   var t=String(r.text||"").replace(/<(script|style)[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,260);
   throw new Error("Google menolak di sisi spreadsheet"+(t?": "+t:" (kode "+r.status+")")+(t&&!/validation|baris|cell|sel /i.test(t)?". Kalau pesan ini tidak jelas, pastikan skrip sudah versi terbaru dan deployment diperbarui.":""))
 }
-async function sendGsScript(src,out){
-  var url=cfg.gsurl;if(!url)return sm("Isi dulu alamat skrip di tab Setup.",false);
-  out.innerHTML="";var st=h("p",{class:"m",style:"font-weight:700",text:"Mengirim "+src.length+" transaksi ke Google Sheets..."});out.append(st);
-  try{
-    var items=src.map(function(r){return{t:r.t,j:r.j,k:r.k||"",n:r.n,r:r.r,d:r.d||""}}),chunks=[],cur=[];
-    items.forEach(function(it){var t=cur.concat([it]);if(cur.length&&encodeURIComponent(JSON.stringify(t)).length>1800){chunks.push(cur);cur=[it]}else cur=t});
-    if(cur.length)chunks.push(cur);
-    var data={ok:true,sent:0,skipped:0,firstRow:0,lastRow:0};
-    for(var ci=0;ci<chunks.length;ci++){
-      st.textContent="Mengirim bagian "+(ci+1)+" dari "+chunks.length+"...";
-      var d1=gsParse(await gsCall(url+(url.indexOf("?")<0?"?":"&")+"token="+encodeURIComponent(cfg.gstoken||"")+"&rows="+encodeURIComponent(JSON.stringify(chunks[ci])),"GET"));
-      if(!d1.ok)throw new Error(d1.error||"Skrip menolak permintaan.");
-      if(typeof d1.sent!=="number")throw new Error("Skrip di Google masih versi lama. Tempel kode terbaru dari tombol Salin kode skrip, lalu Terapkan > Kelola deployment > Versi baru.");
-      data.sent+=d1.sent;data.skipped+=d1.skipped;if(d1.firstRow&&(!data.firstRow||d1.firstRow<data.firstRow))data.firstRow=d1.firstRow;if(d1.lastRow>data.lastRow)data.lastRow=d1.lastRow;
-    }
-    if(!data||!data.ok)throw new Error((data&&data.error)||"Skrip menolak permintaan.");
-    var tch={};src.forEach(function(r){r.cp=1;tch[r.t.slice(0,7)]=1});
-    saveMonths(tch);renderTx();
-    sm(data.sent?data.sent+" transaksi terkirim ke baris "+data.firstRow+"\u2013"+data.lastRow+"."+(data.skipped?" "+data.skipped+" dilewati karena sudah ada.":""):"Semua "+data.skipped+" transaksi sudah ada di spreadsheet. Ditandai sudah terkirim.",true);
-  }catch(e){
-    var m=String(e&&e.message||e),net=/Failed to fetch|NetworkError|Load failed/i.test(m);
-    st.textContent=net?"Pengiriman diblokir browser/jaringan (bukan penolakan skrip). Cek internet, lalu lihat sheet: kalau data sudah masuk, kirim ulang aman karena data dobel dilewati. Pesan teknis: "+m:"Gagal: "+m;st.style.color="var(--neg)";
-  }
+
+/* ---- Sinkron dua arah dengan Google Sheets ---- */
+function gkey(r){return[r.t,r.j,r2(r.n),String(r.r||"").trim()].join("|")}
+function gsnap(r){return gkey(r)+"|"+String(r.k||"").trim()+"|"+String(r.d||"").trim()}
+function gsTomb(r,ed){cfg.gsdel=cfg.gsdel||[];cfg.gsdel.push({t:r.t,j:r.j,k:r.k||"",n:r.n,r:r.r,d:r.d||"",ed:ed||""})}
+function isoDay(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function syncFrom(){var d=new Date();d.setDate(d.getDate()-30);return isoDay(d)}
+async function gsGet(q){var url=cfg.gsurl;return gsParse(await gsCall(url+(url.indexOf("?")<0?"?":"&")+"token="+encodeURIComponent(cfg.gstoken||"")+q,"GET"))}
+async function gsChunks(items,pre,st,label){
+  var chunks=[],cur=[];
+  items.forEach(function(it){var t=cur.concat([it]);if(cur.length&&encodeURIComponent(JSON.stringify(t)).length>1800){chunks.push(cur);cur=[it]}else cur=t});
+  if(cur.length)chunks.push(cur);
+  var out=[];
+  for(var i=0;i<chunks.length;i++){
+    if(st)st.textContent=label+(chunks.length>1?" (bagian "+(i+1)+" dari "+chunks.length+")":"")+"...";
+    var d=await gsGet(pre+"&rows="+encodeURIComponent(JSON.stringify(chunks[i])));
+    if(!d.ok)throw new Error(d.error||"Skrip menolak permintaan.");out.push(d)}
+  return out;
 }
-function renderGs(rows){
-  var box=$("gsBox");box.innerHTML="";if(!rows.length)return;
-  if(!cfg.gsurl){box.append(h("p",{class:"m",style:"margin:12px 0",text:"Untuk kirim langsung ke Google Sheets, pasang skrip dulu: Setup \u2192 Google Sheets \u2192 Kirim otomatis lewat skrip. Atau pakai tombol Unduh rekap .xlsx lalu tempel ke tab Transaksi."}));return}
-  var src=rows.filter(function(r){return !gsOnlyNew||!r.cp}).slice().sort(function(a,b){return a.t<b.t?-1:a.t>b.t?1:0});
-  var cb=h("input",{type:"checkbox","aria-label":"Hanya yang belum ada di Sheets"});cb.checked=gsOnlyNew;cb.onchange=function(){gsOnlyNew=cb.checked;renderTx()};
-  var o2=h("div",{}),kb=h("button",{class:"w",style:"margin-top:8px",text:"Kirim "+src.length+" transaksi ke Google Sheets",onclick:function(){
-    if(!src.length)return sm("Tidak ada transaksi untuk dikirim.",false);
-    if(!cfg.gsurl)return sm("Isi dulu alamat skrip di tab Setup.",false);
-    o2.innerHTML="";o2.append(h("p",{class:"m",text:"Kirim "+src.length+" transaksi ke tab Transaksi di spreadsheet-mu? Yang sudah ada di sheet akan dilewati. Kolom rumus tidak disentuh."}),
-      h("div",{class:"row2"},h("button",{text:"Ya, kirim",onclick:function(){kb.disabled=true;sendGsScript(src,o2)}}),h("button",{class:"sec",text:"Batal",onclick:function(){o2.innerHTML=""}})));
-  }});
-  var rs=h("button",{class:"del",text:"Tandai semua hasil filter sebagai belum ada di Sheets",onclick:function(){
-    var tch={};rows.forEach(function(r){if(r.cp){delete r.cp;tch[r.t.slice(0,7)]=1}});renderTx();sm("Tanda dihapus.",true);saveMonths(tch)}});
-  box.append(h("div",{class:"edbox",style:"margin:12px 0"},h("b",{text:"Kirim ke Google Sheets"}),
-    h("p",{class:"m",text:cfg.gsurl?"Mengikuti filter di atas. Transaksi ditambahkan di bawah baris terakhir tab Transaksi.":"Isi dulu link spreadsheet di tab Setup \u2192 Google Sheets."}),
-    h("label",{style:"display:flex;gap:8px;align-items:center;color:var(--tx);font-size:14px"},cb,h("span",{text:"Hanya yang belum ada di Sheets"})),
-    kb,rs,o2));
+function gsItem(r){return{t:r.t,j:r.j,k:r.k||"",n:r.n,r:r.r,d:r.d||""}}
+function syncPlan(S,from,choice){
+  var pool=S.map(function(s){return{s:s,u:false}});
+  function take(fn){for(var i=0;i<pool.length;i++){var x=pool[i];if(!x.u&&fn(x.s)){x.u=true;return x.s}}return null}
+  var T=cfg.gsdel||[],all=allRows(),syn=all.filter(function(r){return r.cp&&r.t>=from}),uns=all.filter(function(r){return !r.cp});
+  var P={delSheet:[],conf:[],upd:[],rmApp:[],matched:[],send:[],add:[],unknown:{},same:0},tm=T.map(function(){return null}),sm=new Map(),um=new Map();
+  T.forEach(function(t,i){var s=take(function(s){return gsnap(s)===gsnap(t)});if(s){tm[i]="x";P.delSheet.push(t)}});
+  syn.forEach(function(r){if(take(function(s){return gsnap(s)===gsnap(r)})){sm.set(r,1);P.same++}});
+  T.forEach(function(t,i){if(tm[i])return;var s=take(function(s){return gkey(s)===gkey(t)});
+    if(!s)return;var c={i:i,t:t,s:s,use:choice[i]||"hp"};P.conf.push(c);
+    if(c.use==="hp")P.delSheet.push(t);else P.add.push(s)});
+  syn.forEach(function(r){if(sm.has(r))return;var s=take(function(s){return gkey(s)===gkey(r)});if(s){sm.set(r,1);P.upd.push({r:r,s:s})}});
+  uns.forEach(function(r){if(r.t<from)return;var s=take(function(s){return gkey(s)===gkey(r)});if(s){um.set(r,1);P.matched.push({r:r,s:s})}});
+  syn.forEach(function(r){if(!sm.has(r))P.rmApp.push(r)});
+  var dropEd={};P.conf.forEach(function(c){if(c.use==="sheet"&&c.t.ed)dropEd[c.t.ed]=1});
+  P.dropEd=dropEd;
+  uns.forEach(function(r){if(!um.has(r)&&!(r.ed&&dropEd[r.ed]))P.send.push(r)});
+  var accs={};cfg.acc.forEach(function(a){accs[a.n]=1});
+  pool.forEach(function(x){if(x.u||x.s.t<from)return;if(!accs[x.s.r]){P.unknown[x.s.r]=(P.unknown[x.s.r]||0)+1;return}P.add.push(x.s)});
+  return P;
+}
+function renderSync(){
+  var box=$("syncBox");if(!box)return;box.innerHTML="";
+  if(!cfg.gsurl){box.append(h("p",{class:"m",style:"margin:0 0 12px",text:"Untuk sinkron dengan Google Sheets, pasang skrip dulu di Setup → Google Sheets."}));return}
+  var un=allRows().filter(function(r){return !r.cp}).length,td=(cfg.gsdel||[]).length,st=[];
+  if(un)st.push(un+" transaksi belum terkirim");if(td)st.push(td+" perubahan/hapus menunggu");
+  var b=h("button",{class:"w",text:"Sinkron dengan Google Sheets",onclick:function(){syncStart(b)}});
+  box.append(h("div",{class:"edbox",style:"margin:0 0 12px"},h("b",{text:"Sinkron dengan Google Sheets"}),
+    h("p",{class:"m",text:"Mengirim catatan dari HP, lalu menyamakan 30 hari terakhir dengan Sheets (yang dicatat di laptop ikut masuk). Kamu lihat ringkasannya dulu sebelum ada yang berubah."}),
+    h("p",{class:"m",style:"font-weight:700",text:(st.length?st.join(", ")+". ":"")+(cfg.lastSync?"Terakhir sinkron: "+fd(cfg.lastSync.slice(0,10))+" "+cfg.lastSync.slice(11,16)+".":"Belum pernah sinkron.")}),b));
+}
+async function syncStart(btn){
+  btn.disabled=true;btn.textContent="Mengambil data dari Sheets...";
+  try{
+    var from=syncFrom(),dari=from;(cfg.gsdel||[]).forEach(function(t){if(t.t<dari)dari=t.t});
+    var d=await gsGet("&aksi=ambil&dari="+dari);
+    if(!d.ok)throw new Error(d.error||"Skrip menolak permintaan.");
+    if(!Array.isArray(d.rows))throw new Error("Skrip di Google masih versi lama. Tempel kode terbaru dari Setup → Google Sheets (Salin kode skrip), lalu Terapkan → Kelola deployment → Versi baru.");
+    syncPreview(d.rows,from,{});
+  }catch(e){showModal("Sinkron gagal",function(b){b.append(h("p",{class:"m",style:"color:var(--neg)",text:String(e&&e.message||e)}))})}
+  btn.disabled=false;btn.textContent="Sinkron dengan Google Sheets";
+}
+function syncPreview(S,from,choice){
+  var P=syncPlan(S,from,choice);
+  var acc={};function add(r,k){var a=acc[r]=acc[r]||{};a[k]=(a[k]||0)+1}
+  P.send.forEach(function(r){add(r.r,"send")});P.add.forEach(function(s){add(s.r,"add")});P.upd.forEach(function(u){add(u.r.r,"upd")});
+  P.rmApp.forEach(function(r){add(r.r,"rm")});P.delSheet.forEach(function(t){add(t.r,"del")});
+  var L={send:"dikirim ke Sheets",add:"baru dari Sheets",upd:"diubah dari Sheets",rm:"dihapus di HP (sudah dihapus di Sheets)",del:"dihapus/diganti di Sheets (kamu ubah atau hapus di HP)"};
+  var total=P.send.length+P.add.length+P.upd.length+P.rmApp.length+P.delSheet.length+P.matched.length;
+  showModal(total?"Ringkasan sinkron":"Sudah sama",function(b){
+    b.append(h("p",{class:"m",text:"Rentang yang disamakan: "+fd(from)+" sampai hari ini. Data lebih lama tidak diubah, kecuali transaksi belum terkirim yang ikut dikirim."}));
+    if(!total&&!P.conf.length)b.append(h("p",{style:"font-weight:700;color:var(--pos)",text:"HP dan Sheets sudah sama. Tidak ada yang perlu diubah."}));
+    Object.keys(acc).sort().forEach(function(n){var a=acc[n];
+      b.append(h("div",{class:"it"},h("b",{text:n}),h("div",{class:"m",text:Object.keys(L).filter(function(k){return a[k]}).map(function(k){return a[k]+" "+L[k]}).join(", ")})))});
+    if(P.matched.length)b.append(h("p",{class:"m",text:P.matched.length+" transaksi di HP ternyata sudah ada di Sheets. Ditandai terkirim, tidak dikirim lagi."}));
+    var un=Object.keys(P.unknown);if(un.length)b.append(h("p",{class:"m",style:"color:var(--warn)",text:"Dilewati karena rekening ini tidak ada di aplikasi: "+un.map(function(n){return n+" ("+P.unknown[n]+")"}).join(", ")+". Tambahkan rekening dengan nama yang sama persis di Setup, lalu sinkron lagi."}));
+    function list(title,arr,fn){if(!arr.length)return;var dt=h("details",{},h("summary",{text:title+" ("+arr.length+")"}));arr.forEach(function(x){dt.append(h("div",{class:"m",text:fn(x)}))});b.append(dt)}
+    var ln=function(r){return fd(r.t)+" | "+r.r+" | "+r.j+(r.k?" / "+r.k:"")+" | Rp "+(r.n<0?"-":"")+rp(r.n)+(r.d?" | "+r.d:"")};
+    list("Dikirim ke Sheets",P.send,ln);list("Baru dari Sheets",P.add,ln);
+    list("Diubah dari Sheets",P.upd,function(u){return ln(u.s)+"  (di HP: "+(u.r.k||"-")+" / "+(u.r.d||"-")+")"});
+    list("Dihapus di HP",P.rmApp,ln);list("Dihapus/diganti di Sheets",P.delSheet,ln);
+    if(P.conf.length){
+      b.append(h("p",{style:"font-weight:700;color:var(--warn);margin-top:10px",text:"Diubah di HP dan di Sheets sekaligus ("+P.conf.length+"). Pilih versi yang dipakai:"}));
+      P.conf.forEach(function(c){
+        var s1=sel(["hp","sheet"],c.use,function(v){var ch={};P.conf.forEach(function(x){ch[x.i]=x.use});ch[c.i]=v;syncPreview(S,from,ch)});
+        [].forEach.call(s1.options,function(o){o.textContent=o.value==="hp"?"Pakai versi HP":"Pakai versi Sheets"});
+        b.append(h("div",{class:"it rv warn"},h("div",{class:"m",text:"Sheets: "+ln(c.s)}),h("div",{class:"m",text:"HP sebelumnya: "+ln(c.t)+(c.t.ed?" (sudah kamu ubah di HP)":" (sudah kamu hapus di HP)")}),s1))});
+    }
+    var st=h("p",{class:"m",style:"font-weight:700"});
+    var go=h("button",{class:"w",style:"margin-top:10px",text:total||P.conf.length?"Lanjut sinkron":"Selesai",onclick:async function(){
+      go.disabled=true;try{await syncRun(P,st);var o=$("ovl");if(o)o.remove()}catch(e){st.textContent="Gagal: "+String(e&&e.message||e);st.style.color="var(--neg)";go.disabled=false}}});
+    b.append(go,st);
+  });
+}
+async function syncRun(P,st){
+  var tch={};
+  if(P.delSheet.length){
+    await gsChunks(P.delSheet.map(gsItem),"&aksi=hapus",st,"Menghapus di Sheets");
+    cfg.gsdel=[];await persist();
+  }else if((cfg.gsdel||[]).length){cfg.gsdel=[];await persist()}
+  if(P.send.length){
+    var res=await gsChunks(P.send.slice().sort(function(a,b){return a.t<b.t?-1:a.t>b.t?1:0}).map(gsItem),"",st,"Mengirim ke Sheets");
+    if(res.some(function(d){return typeof d.sent!=="number"}))throw new Error("Skrip di Google masih versi lama.");
+  }
+  st.textContent="Menyimpan di HP...";
+  P.send.forEach(function(r){r.cp=1;delete r.ed;tch[r.t.slice(0,7)]=1});
+  P.matched.forEach(function(m){m.r.cp=1;m.r.k=m.s.k;m.r.d=m.s.d;delete m.r.ed;tch[m.r.t.slice(0,7)]=1});
+  P.upd.forEach(function(u){u.r.k=u.s.k;u.r.d=u.s.d;tch[u.r.t.slice(0,7)]=1});
+  P.rmApp.forEach(function(r){rmRow(r,tch)});
+  Object.keys(P.dropEd).forEach(function(ed){allRows().filter(function(r){return r.ed===ed}).forEach(function(r){rmRow(r,tch)})});
+  var nw=P.add.map(function(s){var x={t:s.t,j:s.j,k:s.k,n:r2(s.n),r:s.r,d:s.d,cp:1};return x});
+  nw.forEach(function(x){if(x.j!=="Balance"||x.n>=0||x.g)return;var p=nw.filter(function(y){return y!==x&&!y.g&&y.j==="Balance"&&y.t===x.t&&y.n===-x.n&&y.r!==x.r})[0];if(p){x.g=p.g=gid()}});
+  nw.forEach(function(x){var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
+  var n=new Date();cfg.lastSync=isoDay(n)+"T"+("0"+n.getHours()).slice(-2)+":"+("0"+n.getMinutes()).slice(-2);
+  await saveMonths(tch);await persist();
+  renderTx();if(typeof renderBal==="function")try{renderBal()}catch(e){}
+  sm("Sinkron selesai: "+P.send.length+" dikirim, "+P.add.length+" baru, "+P.upd.length+" diubah, "+(P.rmApp.length+P.delSheet.length)+" dihapus.",true);
 }
 function combineDesc(a,b){a=(a||"").trim();b=(b||"").trim();return a&&b?a+" - "+b:(a||b)}
 function gid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
@@ -1164,7 +1239,7 @@ function partner(r){var a=allRows();if(r.g)return a.filter(function(x){return x!
   var c=a.filter(function(x){return x!==r&&x.j==="Balance"&&!x.g&&x.t===r.t&&x.n===-r.n});return c.filter(function(x){return x.d===r.d})[0]||c[0]||null}
 function rmRow(r,tch){var ym=r.t.slice(0,7);if(months[ym]){months[ym]=months[ym].filter(function(x){return x!==r});tch[ym]=1}}
 async function saveMonths(tch){var ks=Object.keys(tch);for(var i=0;i<ks.length;i++)await persist(ks[i])}
-function delTx(r){var tch={},pt=r.j==="Balance"?partner(r):null;rmRow(r,tch);if(txEdit===r)txEdit=null;renderTx();sm(pt?"Hanya baris ini yang dihapus. Sisi lawan transfer ("+pt.r+") tetap ada.":"Transaksi dihapus.",true);saveMonths(tch)}
+function delTx(r){var tch={},pt=r.j==="Balance"?partner(r):null;if(r.cp)gsTomb(r);rmRow(r,tch);if(txEdit===r)txEdit=null;renderTx();sm((pt?"Hanya baris ini yang dihapus. Sisi lawan transfer ("+pt.r+") tetap ada.":"Transaksi dihapus.")+(r.cp?" Ikut dihapus di Google Sheets saat Sinkron.":""),true);saveMonths(tch)}
 function txEditor(r){
   var pt=r.j==="Balance"?partner(r):null,accs=cfg.acc.filter(function(a){return actIn(a,r.t.slice(0,7))||a.n===r.r||(pt&&a.n===pt.r)}).map(function(a){return a.n});
   var st={t:r.t,j:r.j,k:r.k||"",n:Math.abs(r.n),d:r.d||"",rek:r.r,from:"",to:""};
@@ -1188,13 +1263,15 @@ function txEditor(r){
       if(!(n>0))return sm("Jumlah harus lebih dari 0.",false);
       if(st.j==="Balance"){if(!st.from||!st.to)return sm("Pilih rekening asal dan tujuan transfer.",false);if(st.from===st.to)return sm("Rekening asal dan tujuan harus berbeda.",false)}
       else if(!st.k)return sm("Pilih kategori dulu.",false);
-      var src=!r.c?r.r:(pt&&!pt.c?pt.r:null),tch={},nw=[];
+      var src=!r.c?r.r:(pt&&!pt.c?pt.r:null),tch={},nw=[],ed=gid();
+      if(r.cp)gsTomb(r,ed);if(pt&&pt.cp)gsTomb(pt,ed);
       rmRow(r,tch);if(pt)rmRow(pt,tch);
       if(st.j==="Balance"){var g=gid(),A={t:t,j:"Balance",k:"",n:-n,r:st.from,d:d||"transfer ke "+st.to,g:g},B={t:t,j:"Balance",k:"",n:n,r:st.to,d:d||"transfer dari "+st.from,g:g};
         if(r.b){A.b=r.b;B.b=r.b}if(src&&st.from!==src)A.c=1;if(src&&st.to!==src)B.c=1;if(!src){A.c=1;B.c=1}nw.push(A,B)}
       else{var R={t:t,j:st.j,k:st.k,n:n,r:st.rek,d:d||st.k};if(r.b)R.b=r.b;if(r.c&&st.rek===r.r)R.c=1;nw.push(R);var rkey=r.b?ruleKey(r.b):null;if(rkey)cfg.rules[rkey]=[st.j,st.k]}
-      nw.forEach(function(x){var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
-      txEdit=null;renderTx();sm("Transaksi diubah.",true);await saveMonths(tch);
+      var wasCp=r.cp||(pt&&pt.cp);
+      nw.forEach(function(x){if(wasCp)x.ed=ed;var ym=x.t.slice(0,7);(months[ym]=months[ym]||[]).push(x);tch[ym]=1});
+      txEdit=null;renderTx();sm(wasCp?"Transaksi diubah. Perubahan dibawa ke Google Sheets saat Sinkron.":"Transaksi diubah.",true);await saveMonths(tch);
     }}),h("button",{class:"sec",text:"Batal",onclick:function(){txEdit=null;renderTx()}})));
   return box;
 }
@@ -1243,7 +1320,7 @@ $("balCheck").onclick=async function(){
       try{
         var pr=gsParse(await gsCall(cfg.gsurl+(cfg.gsurl.indexOf("?")<0?"?":"&")+"token="+encodeURIComponent(cfg.gstoken||"")+"&aksi=periksa&tgl="+tgl+"&names="+encodeURIComponent(JSON.stringify(goodNames)),"GET"));
         if(!pr.ok)catat="Tanggal di aplikasi sudah diperbarui, tapi di Sheets gagal: "+(pr.error||"skrip menolak")+".";
-        else if(typeof pr.updated!=="number")catat="Tanggal di aplikasi sudah diperbarui. Untuk ikut mengisi kolom TERAKHIR DIPERIKSA di Sheets, perbarui skrip Google (versi 7).";
+        else if(typeof pr.updated!=="number")catat="Tanggal di aplikasi sudah diperbarui. Untuk ikut mengisi kolom TERAKHIR DIPERIKSA di Sheets, perbarui skrip Google (versi 8).";
         else catat="Tanggal terakhir diperiksa ("+fd(tgl)+") diperbarui untuk "+goodNames.length+" rekening di aplikasi"+(pr.updated?" dan "+pr.updated+" di Google Sheets":"")+"."+(pr.dilewati&&pr.dilewati.length?" Dilewati di Sheets karena selnya berisi catatan: "+pr.dilewati.join(", ")+".":"");
       }catch(e){catat="Tanggal di aplikasi sudah diperbarui, tapi gagal menghubungi Sheets: "+String(e&&e.message||e)}
     }
@@ -1254,7 +1331,7 @@ $("balCheck").onclick=async function(){
         var lbl=x.st==="beda"?"Selisih "+money(r2(x.a-x.s)):x.st==="hanya-app"?"Tidak ada di tab Rekening Sheets":"Tidak ada di aplikasi";
         b.append(h("div",{class:"it rv bad"},h("div",{style:"font-weight:700",text:x.n}),h("div",{class:"m",text:"Aplikasi: "+money(x.a)}),h("div",{class:"m",text:"Google Sheets: "+money(x.s)}),h("div",{class:"m",style:"color:var(--neg);font-weight:700",text:lbl})));
       });
-      if(bad.length&&unsent)b.append(h("p",{class:"m",text:"Catatan: ada "+unsent+" transaksi di aplikasi yang belum ditandai terkirim ke Sheets. Kirim dulu dari tab Transaksi, lalu cek lagi, karena itu penyebab selisih yang paling umum. Penyebab lain: saldo awal di Setup berbeda dengan Sheets."}));
+      if(bad.length&&unsent)b.append(h("p",{class:"m",text:"Catatan: ada "+unsent+" transaksi di aplikasi yang belum ditandai terkirim ke Sheets. Tekan Sinkron di tab Transaksi, lalu cek lagi, karena itu penyebab selisih yang paling umum. Penyebab lain: saldo awal di Setup berbeda dengan Sheets."}));
       if(bad.length&&!unsent)b.append(h("p",{class:"m",text:"Semua transaksi sudah terkirim, jadi selisih kemungkinan dari saldo awal yang berbeda (cek Setup) atau transaksi yang diubah langsung di Sheets."}));
       if(catat)b.append(h("p",{class:"m",text:catat}));
       if(good.length&&bad.length){var dt=h("details",{});dt.append(h("summary",{text:"Rekening yang sama ("+good.length+")"}));good.forEach(function(x){dt.append(h("div",{class:"m",text:x.n+": "+money(x.a)}))});b.append(dt)}
@@ -1416,7 +1493,7 @@ function accBlock(open){
   return d;
 }
 var setSub="tx";
-var APP_VER="v21 (tanggal Sheets mengikuti zona spreadsheet)";
+var APP_VER="v22 (sinkron dua arah)";
 function renderSub(){
   $("appVer").textContent="Versi app: "+APP_VER;
   var bar=$("setSub");bar.innerHTML="";
@@ -1446,7 +1523,7 @@ function renderSet(){
       cfg.gsurl=u;cfg.gstoken=t;persist();
       if(!u){renderSet();return sm("Pengaturan skrip dihapus.",true)}
       try{var d=gsParse(await gsCall(u+(u.indexOf("?")<0?"?":"&")+"token="+encodeURIComponent(t),"GET"));
-        renderSet();sm(d&&d.ok?"Tersambung ke spreadsheet: "+d.sheet+(d.versi>=7?"":". PERHATIAN: skrip masih versi lama, perbarui dengan kode terbaru dan deploy versi baru"):"Tersimpan, tapi: "+((d&&d.error)||"skrip tidak merespons"),!!(d&&d.ok))
+        renderSet();sm(d&&d.ok?"Tersambung ke spreadsheet: "+d.sheet+(d.versi>=8?"":". PERHATIAN: skrip masih versi lama, perbarui dengan kode terbaru dan deploy versi baru"):"Tersimpan, tapi: "+((d&&d.error)||"skrip tidak merespons"),!!(d&&d.ok))
       }catch(e){renderSet();sm("Tersimpan, tapi belum bisa tersambung. Cek internet, atau apakah akses Web app diset Siapa saja.",false)}}}));
   gb.append(sd);renderSub();
   var cur=curYm();JS.forEach(function(j){box.append(block(j,j,KAT[j],katOps(j),open[j],function(n){return !actIn(cfg.km[j+"|"+n],cur)}))});
