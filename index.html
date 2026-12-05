@@ -1157,36 +1157,50 @@ async function gsChunks(items,pre,st,label){
   return out;
 }
 function gsItem(r){return{t:r.t,j:r.j,k:r.k||"",n:r.n,r:r.r,d:r.d||""}}
+function useCount(t,j,n){return allRows().filter(function(r){return t==="a"?r.r===n:(r.j===j&&r.k===n)}).length}
 function listDiff(L){
-  var D={accNew:[],accMiss:[],katNew:[],katOff:[],katOn:[]},have={},cur=curYm();
+  var D={accNew:[],katNew:[],katOn:[],miss:[]},have={},cur=curYm();
   cfg.acc.forEach(function(a){have[a.n]=a});
   L.rekening.forEach(function(n){if(!have[n]||!actIn(have[n],cur))D.accNew.push(n)});
-  cfg.acc.forEach(function(a){if(!a.gx&&L.rekening.indexOf(a.n)<0)D.accMiss.push(a.n)});
+  cfg.acc.forEach(function(a){if(!a.gx&&actIn(a,cur)&&L.rekening.indexOf(a.n)<0)D.miss.push({t:"a",n:a.n,lok:!!a.lok,used:useCount("a","",a.n)})});
   JS.forEach(function(j){var l=L.kategori[j];if(!l)return;
     l.forEach(function(k){if((KAT[j]||[]).indexOf(k)<0)D.katNew.push([j,k]);else if(!actIn(cfg.km[j+"|"+k],cur))D.katOn.push([j,k])});
-    (KAT[j]||[]).forEach(function(k){if(l.indexOf(k)<0&&actIn(cfg.km[j+"|"+k],cur))D.katOff.push([j,k])})});
+    (KAT[j]||[]).forEach(function(k){var m=cfg.km[j+"|"+k];if(l.indexOf(k)<0&&actIn(m,cur))D.miss.push({t:"k",j:j,n:k,lok:!!(m&&m.lok),used:useCount("k",j,k)})})});
+  D.miss.forEach(function(x){x.key=x.t==="a"?"a|"+x.n:"k|"+x.j+"|"+x.n;x.def=x.lok?"tunggu":"hide"});
   return D;
 }
-function applyLists(L){
-  var cur=curYm(),have={};cfg.acc.forEach(function(a){have[a.n]=a});
-  L.rekening.forEach(function(n){var a=have[n];if(!a)cfg.acc.push({n:n,o:Number(L.saldoAwal&&L.saldoAwal[n])||0});else{delete a.gx;if(!actIn(a,cur)){delete a.t;if(a.f&&a.f>cur)delete a.f}}});
-  /* Rekening yang sudah dihapus dari Sheets ikut disembunyikan di HP (transaksi lamanya tetap tersimpan, muncul lagi kalau ditambahkan kembali di Sheets) */
-  cfg.acc.forEach(function(a){if(L.rekening.indexOf(a.n)<0&&!a.gx){a.gx=1;if(actIn(a,cur))a.t=cur}});
+/* Pilihan untuk rekening/kategori yang ada di HP tapi tidak ada di Sheets: tunggu | hide | del | map:<nama di Sheets> */
+function applyLists(L,ch){
+  var cur=curYm(),have={},tch={},D=listDiff(L);ch=ch||{};
+  cfg.acc.forEach(function(a){have[a.n]=a});
+  L.rekening.forEach(function(n){var a=have[n];if(!a)cfg.acc.push({n:n,o:Number(L.saldoAwal&&L.saldoAwal[n])||0});else{delete a.gx;delete a.lok;if(!actIn(a,cur)){delete a.t;if(a.f&&a.f>cur)delete a.f}}});
   JS.forEach(function(j){var l=L.kategori[j];if(!l)return;var old=KAT[j]||[];
     KAT[j]=l.concat(old.filter(function(k){return l.indexOf(k)<0}));cfg.kat[j]=KAT[j];
-    KAT[j].forEach(function(k){var key=j+"|"+k,m=cfg.km[key];
-      if(l.indexOf(k)>=0){if(m&&!actIn(m,cur)){delete m.t;if(m.f&&m.f>cur)delete m.f}}
-      else if(actIn(m,cur))cfg.km[key]=Object.assign(m||{},{t:cur})})});
-  refreshRek();
+    l.forEach(function(k){var m=cfg.km[j+"|"+k];if(m){delete m.lok;if(!actIn(m,cur)){delete m.t;if(m.f&&m.f>cur)delete m.f}}})});
+  function remap(r,fn){if(r.cp){gsTomb(r);r.cp=0}fn(r);tch[r.t.slice(0,7)]=1}
+  D.miss.forEach(function(x){var c=ch[x.key]||x.def;if(c==="del"&&x.used)c="hide";
+    if(x.t==="a"){var a=have[x.n],ai=cfg.acc.indexOf(a);
+      if(c==="tunggu")a.lok=1;
+      else if(c==="hide"){a.gx=1;a.t=cur}
+      else if(c==="del")cfg.acc.splice(ai,1);
+      else if(c.indexOf("map:")===0){var to=c.slice(4);allRows().forEach(function(r){if(r.r===x.n)remap(r,function(r){r.r=to})});cfg.acc.splice(ai,1)}
+    }else{var key=x.j+"|"+x.n,m=cfg.km[key]=cfg.km[key]||{};
+      if(c==="tunggu")m.lok=1;
+      else if(c==="hide")m.t=cur;
+      else{if(c.indexOf("map:")===0){var tk=c.slice(4);allRows().forEach(function(r){if(r.j===x.j&&r.k===x.n)remap(r,function(r){r.k=tk})})}
+        KAT[x.j].splice(KAT[x.j].indexOf(x.n),1);delete cfg.km[key]}
+    }});
+  refreshRek();return tch;
 }
 /* Transaksi yang rekening/jenis/kategorinya belum ada di Sheets ditahan (Sheets akan menolaknya lewat validasi dropdown). */
-function holdReason(r,L){
-  if(L.rekening.indexOf(r.r)<0)return "rekening '"+r.r+"' belum ada di Sheets";
+function holdReason(r,L,ch){
+  ch=ch||{};var mp=function(k){var c=ch[k];return c&&c.indexOf("map:")===0};
+  if(L.rekening.indexOf(r.r)<0&&!mp("a|"+r.r))return "rekening '"+r.r+"' belum ada di Sheets";
   if(r.j!=="Balance"&&!L.kategori[r.j])return "jenis '"+r.j+"' tidak ada di Sheets";
-  if(r.j!=="Balance"&&r.k&&L.kategori[r.j].indexOf(r.k)<0)return "kategori '"+r.k+"' ("+r.j+") belum ada di Sheets";
+  if(r.j!=="Balance"&&r.k&&L.kategori[r.j].indexOf(r.k)<0&&!mp("k|"+r.j+"|"+r.k))return "kategori '"+r.k+"' ("+r.j+") belum ada di Sheets";
   return "";
 }
-function syncPlan(S,from,choice,L){
+function syncPlan(S,from,choice,L,lch){
   var pool=S.map(function(s){return{s:s,u:false}});
   function take(fn){for(var i=0;i<pool.length;i++){var x=pool[i];if(!x.u&&fn(x.s)){x.u=true;return x.s}}return null}
   var T=cfg.gsdel||[],all=allRows(),syn=all.filter(function(r){return r.cp&&r.t>=from}),uns=all.filter(function(r){return !r.cp});
@@ -1202,7 +1216,7 @@ function syncPlan(S,from,choice,L){
   var dropEd={};P.conf.forEach(function(c){if(c.use==="sheet"&&c.t.ed)dropEd[c.t.ed]=1});
   P.dropEd=dropEd;
   P.hold=[];
-  uns.forEach(function(r){if(um.has(r)||(r.ed&&dropEd[r.ed]))return;var why=L?holdReason(r,L):"";if(why)P.hold.push({r:r,why:why});else P.send.push(r)});
+  uns.forEach(function(r){if(um.has(r)||(r.ed&&dropEd[r.ed]))return;var why=L?holdReason(r,L,lch):"";if(why)P.hold.push({r:r,why:why});else P.send.push(r)});
   var accs={};cfg.acc.forEach(function(a){accs[a.n]=1});if(L)L.rekening.forEach(function(n){accs[n]=1});
   pool.forEach(function(x){if(x.u||x.s.t<from)return;if(!accs[x.s.r]){P.unknown[x.s.r]=(P.unknown[x.s.r]||0)+1;return}P.add.push(x.s)});
   return P;
@@ -1211,7 +1225,10 @@ function renderSync(){
   var box=$("syncBox");if(!box)return;box.innerHTML="";
   if(!cfg.gsurl){box.append(h("p",{class:"m",style:"margin:0 0 12px",text:"Untuk sinkron dengan Google Sheets, pasang skrip dulu di Setup → Google Sheets."}));return}
   var un=allRows().filter(function(r){return !r.cp}).length,td=(cfg.gsdel||[]).length,st=[];
-  if(un)st.push(un+" transaksi belum terkirim");if(td)st.push(td+" perubahan/hapus menunggu");
+  if(un)st.push(un+" transaksi belum terkirim");
+  var lokA=cfg.acc.filter(function(a){return a.lok&&!a.gx}).map(function(a){return "rekening "+a.n}),lokK=[];
+  Object.keys(cfg.km||{}).forEach(function(k){var m=cfg.km[k];if(m&&m.lok&&actIn(m,curYm())){var p=k.split("|");lokK.push(p[1]+" (kategori "+p[0]+")")}});
+  if(lokA.length||lokK.length)st.push("belum ada di Sheets, tambahkan manual: "+lokA.concat(lokK).join(", "));if(td)st.push(td+" perubahan/hapus menunggu");
   var b=h("button",{class:"w",text:"Sinkron dengan Google Sheets",onclick:function(){syncStart(b)}});
   box.append(h("div",{class:"edbox",style:"margin:0 0 12px"},h("b",{text:"Sinkron dengan Google Sheets"}),
     h("p",{class:"m",text:"Mengirim catatan dari HP, lalu menyamakan 30 hari terakhir dengan Sheets (yang dicatat di laptop ikut masuk). Kamu lihat ringkasannya dulu sebelum ada yang berubah."}),
@@ -1236,13 +1253,13 @@ async function syncStart(btn){
   }catch(e){var em=syncErr(e);showModal(em===NET_MSG?"Belum bisa sinkron":"Sinkron gagal",function(b){b.append(h("p",{class:"m",style:em===NET_MSG?"":"color:var(--neg)",text:em}))})}
   btn.disabled=false;btn.textContent="Sinkron dengan Google Sheets";
 }
-function syncPreview(S,from,choice,LS){
-  var P=syncPlan(S,from,choice,LS),LD=listDiff(LS);
+function syncPreview(S,from,choice,LS,lch){
+  lch=lch||{};var P=syncPlan(S,from,choice,LS,lch),LD=listDiff(LS);
   var acc={};function add(r,k){var a=acc[r]=acc[r]||{};a[k]=(a[k]||0)+1}
   P.send.forEach(function(r){add(r.r,"send")});P.add.forEach(function(s){add(s.r,"add")});P.upd.forEach(function(u){add(u.r.r,"upd")});
   P.rmApp.forEach(function(r){add(r.r,"rm")});P.delSheet.forEach(function(t){add(t.r,"del")});
   var L={send:"dikirim ke Sheets",add:"baru dari Sheets",upd:"diubah dari Sheets",rm:"dihapus di HP (sudah dihapus di Sheets)",del:"dihapus/diganti di Sheets (kamu ubah atau hapus di HP)"};
-  var lc=LD.accNew.length+LD.accMiss.length+LD.katNew.length+LD.katOff.length+LD.katOn.length;
+  var lc=LD.accNew.length+LD.miss.length+LD.katNew.length+LD.katOn.length;
   var total=P.send.length+P.add.length+P.upd.length+P.rmApp.length+P.delSheet.length+P.matched.length+lc;
   showModal(total?"Ringkasan sinkron":"Sudah sama",function(b){
     b.append(h("p",{class:"m",text:"Rentang yang disamakan: "+fd(from)+" sampai hari ini. Data lebih lama tidak diubah, kecuali transaksi belum terkirim yang ikut dikirim."}));
@@ -1253,8 +1270,21 @@ function syncPreview(S,from,choice,LS){
     var jk=function(x){return x[1]+" ("+x[0]+")"};
     if(LD.accNew.length)b.append(h("p",{class:"m",text:"Rekening dari Sheets ditambahkan ke HP: "+LD.accNew.join(", ")+"."}));
     if(LD.katNew.length||LD.katOn.length)b.append(h("p",{class:"m",text:"Kategori dari Sheets ditambahkan ke HP: "+LD.katNew.concat(LD.katOn).map(jk).join(", ")+"."}));
-    if(LD.katOff.length)b.append(h("p",{class:"m",text:"Kategori yang tidak ada lagi di Sheets disembunyikan di HP (transaksi lamanya tetap): "+LD.katOff.map(jk).join(", ")+"."}));
-    if(LD.accMiss.length)b.append(h("p",{class:"m",style:"color:var(--warn)",text:"Rekening yang tidak ada lagi di Sheets disembunyikan di HP: "+LD.accMiss.join(", ")+". Transaksi lamanya tetap tersimpan. Kalau ternyata masih dipakai, tambahkan lagi di tab Pengaturan Sheets lalu Sinkron."}));
+    if(LD.miss.length){
+      var mb=h("div",{class:"edbox",style:"margin:10px 0"},h("b",{text:"Ada di HP tapi tidak ada di Sheets ("+LD.miss.length+")"}),
+        h("p",{class:"m",text:"Pilih untuk masing-masing. “Tunggu”: transaksinya ditahan sampai kamu menambahkannya manual di tab Pengaturan Sheets."}));
+      LD.miss.forEach(function(x){var c=lch[x.key]||x.def,names=x.t==="a"?LS.rekening:(LS.kategori[x.j]||[]);
+        var opts=[["tunggu","Tunggu, akan kutambahkan di Sheets"],["hide","Sembunyikan di HP"],["map","Ganti ke yang ada di Sheets…"]];if(!x.used)opts.push(["del","Hapus dari HP"]);
+        var s1=h("select",{"aria-label":"Pilihan untuk "+x.n});opts.forEach(function(o){var op=h("option",{value:o[0],text:o[1]});if((c.indexOf("map:")===0?"map":c)===o[0])op.selected=true;s1.append(op)});
+        var set=function(v){var n={};Object.keys(lch).forEach(function(k){n[k]=lch[k]});n[x.key]=v;var ch={};P.conf.forEach(function(y){ch[y.i]=y.use});syncPreview(S,from,ch,LS,n)};
+        s1.onchange=function(){set(s1.value==="map"?"map:"+(names[0]||""):s1.value)};
+        var row=h("div",{class:"it"},h("div",{style:"font-weight:700",text:(x.t==="a"?"Rekening: ":"Kategori "+x.j+": ")+x.n}),
+          h("div",{class:"m",text:(x.lok?"Dibuat di HP":"Sudah tidak ada di Sheets")+" • dipakai "+x.used+" transaksi"}),s1);
+        if(c.indexOf("map:")===0){var s2=sel(names,c.slice(4),function(v){set("map:"+v)});s2.setAttribute("aria-label","Ganti "+x.n+" ke");row.append(h("label",{text:"Ganti ke (transaksinya ikut diubah)"}),s2)}
+        mb.append(row)});
+      var todo=LD.miss.filter(function(x){return(lch[x.key]||x.def)==="tunggu"});
+      if(todo.length)mb.append(h("p",{style:"font-weight:700;margin-top:8px",text:"Perlu kamu tambahkan manual di tab Pengaturan Sheets: "+todo.map(function(x){return x.t==="a"?"rekening "+x.n:x.n+" (kategori "+x.j+")"}).join(", ")+"."}));
+      b.append(mb)}
     if(P.hold.length){var hd=h("details",{},h("summary",{style:"color:var(--warn);font-weight:700",text:P.hold.length+" transaksi ditahan, tidak dikirim"}));
       P.hold.forEach(function(x){hd.append(h("div",{class:"m",text:fd(x.r.t)+" | "+x.r.r+" | Rp "+rp(x.r.n)+": "+x.why}))});
       b.append(hd,h("p",{class:"m",text:"Tambahkan rekening/kategori itu di tab Pengaturan Google Sheets, lalu Sinkron lagi. Atau ubah transaksinya di HP."}))}
@@ -1267,18 +1297,18 @@ function syncPreview(S,from,choice,LS){
     if(P.conf.length){
       b.append(h("p",{style:"font-weight:700;color:var(--warn);margin-top:10px",text:"Diubah di HP dan di Sheets sekaligus ("+P.conf.length+"). Pilih versi yang dipakai:"}));
       P.conf.forEach(function(c){
-        var s1=sel(["hp","sheet"],c.use,function(v){var ch={};P.conf.forEach(function(x){ch[x.i]=x.use});ch[c.i]=v;syncPreview(S,from,ch,LS)});
+        var s1=sel(["hp","sheet"],c.use,function(v){var ch={};P.conf.forEach(function(x){ch[x.i]=x.use});ch[c.i]=v;syncPreview(S,from,ch,LS,lch)});
         [].forEach.call(s1.options,function(o){o.textContent=o.value==="hp"?"Pakai versi HP":"Pakai versi Sheets"});
         b.append(h("div",{class:"it rv warn"},h("div",{class:"m",text:"Sheets: "+ln(c.s)}),h("div",{class:"m",text:"HP sebelumnya: "+ln(c.t)+(c.t.ed?" (sudah kamu ubah di HP)":" (sudah kamu hapus di HP)")}),s1))});
     }
     var st=h("p",{class:"m",style:"font-weight:700"});
     var go=h("button",{class:"w",style:"margin-top:10px",text:total||P.conf.length?"Lanjut sinkron":"Selesai",onclick:async function(){
-      go.disabled=true;try{await syncRun(P,st,LS);var o=$("ovl");if(o)o.remove()}catch(e){var em=syncErr(e);st.textContent=em===NET_MSG?"Koneksi terputus di tengah sinkron. Tidak apa-apa: yang belum selesai akan diulang saat Sinkron berikutnya, tanpa dobel.":"Gagal: "+em;st.style.color="var(--neg)";go.disabled=false}}});
+      go.disabled=true;try{var tl=applyLists(LS,lch);await saveMonths(tl);await persist();var ch2={};P.conf.forEach(function(y){ch2[y.i]=y.use});await syncRun(syncPlan(S,from,ch2,LS,{}),st);var o=$("ovl");if(o)o.remove()}catch(e){var em=syncErr(e);st.textContent=em===NET_MSG?"Koneksi terputus di tengah sinkron. Tidak apa-apa: yang belum selesai akan diulang saat Sinkron berikutnya, tanpa dobel.":"Gagal: "+em;st.style.color="var(--neg)";go.disabled=false}}});
     b.append(go,st);
   });
 }
 async function syncRun(P,st,L){
-  var tch={};if(L){applyLists(L);await persist()}
+  var tch={};
   if(P.delSheet.length){
     await gsChunks(P.delSheet.map(gsItem),"&aksi=hapus",st,"Menghapus di Sheets");
     cfg.gsdel=[];await persist();
@@ -1471,13 +1501,17 @@ function sm(t,ok){var m=$("setMsg");m.textContent=t;m.style.color=ok?"var(--pos)
 function dupIn(arr,v,skip){return arr.some(function(x,i){return i!==skip&&x.toLowerCase()===v.toLowerCase()})}
 async function saveAll(){var ks=Object.keys(months);for(var i=0;i<ks.length;i++)await persist(ks[i]);await persist()}
 function refreshRek(){var v=$("rek").value,l=accFor(curYm());fill($("rek"),l);if(l.indexOf(v)>=0)$("rek").value=v}
-var GS_LOCK="Tersambung ke Google Sheets: tambah, ganti nama, atau hapus di tab Pengaturan Google Sheets, lalu tekan Sinkron di tab Transaksi.";
+var GS_LOCK="Tersambung ke Google Sheets: yang sudah ada di Sheets diubah atau dihapus di tab Pengaturan Google Sheets, lalu Sinkron. Yang kamu tambahkan di sini ditandai \u201cbelum ada di Sheets\u201d sampai kamu menambahkannya juga di Sheets.";
+var LOK_TAG=" \u2022 belum ada di Sheets";
 function block(title,key,items,ops,open,skip){
   var d=h("details",{class:"card","data-k":key});if(open)d.open=true;
   d.append(h("summary",{text:title+" ("+items.filter(function(n){return !(skip&&skip(n))}).length+")"}));
-  if(cfg.gsurl){d.append(h("p",{class:"m",text:GS_LOCK}));items.forEach(function(n){if(!(skip&&skip(n)))d.append(h("div",{class:"it",text:n}))});return d}
+  var gk=!!cfg.gsurl&&JS.indexOf(key)>=0,isLok=function(n){var m=cfg.km[key+"|"+n];return !!(m&&m.lok)};
+  if(gk)d.append(h("p",{class:"m",text:GS_LOCK}));
   items.forEach(function(name,i){
     if(skip&&skip(name))return;
+    if(gk&&!isLok(name)){d.append(h("div",{class:"it",text:name}));return}
+    if(gk)d.append(h("div",{class:"flag",text:name+LOK_TAG}));
     var inp=h("input",{value:name,"aria-label":"Nama di "+title});
     var go=async function(){var r=await ops.rename(i,inp.value.trim());if(!r){sm("Belum ada yang diubah.",false);return}sm(r.msg,r.ok);renderSet();if(r.ok)saveAll()};
     inp.onkeydown=function(e){if(e.key==="Enter")go()};
@@ -1486,7 +1520,9 @@ function block(title,key,items,ops,open,skip){
     d.append(h("div",{class:"setrow3"},inp,okb,del));
   });
   var ni=h("input",{placeholder:"Nama baru","aria-label":"Tambah ke "+title});
-  var add=h("button",{text:"Tambah",onclick:async function(){var r=await ops.add(ni.value.trim());sm(r.msg,r.ok);renderSet();if(r.ok)saveAll()}});
+  var add=h("button",{text:"Tambah",onclick:async function(){var v=ni.value.trim(),r=await ops.add(v);
+    if(r.ok&&gk){var nm=items.filter(function(k){return k.toLowerCase()===v.toLowerCase()})[0]||v,m=cfg.km[key+"|"+nm]=cfg.km[key+"|"+nm]||{};m.lok=1;r.msg+=" Ditandai belum ada di Sheets: tambahkan juga di tab Pengaturan Sheets."}
+    sm(r.msg,r.ok);renderSet();if(r.ok)saveAll()}});
   d.append(h("div",{class:"setrow"},ni,add));
   return d;
 }
@@ -1542,7 +1578,7 @@ function accBlock(open){
   d.append(h("summary",{text:"Rekening Bank ("+accFor(curYm()).length+")"}));var lk=!!cfg.gsurl;if(lk)d.append(h("p",{class:"m",text:GS_LOCK+" Saldo awal tetap bisa diubah di sini."}));
   cfg.acc.forEach(function(a,i){
     if(!actIn(a,curYm()))return;
-    var inp=h("input",{value:a.n,"aria-label":"Nama rekening"});if(lk)inp.readOnly=true;
+    var lo=lk&&!a.lok;var inp=h("input",{value:a.n,"aria-label":"Nama rekening"});if(lo)inp.readOnly=true;
     var goName=async function(){
       var r=await ops.rename(i,inp.value.trim());
       if(!r){sm("Nama belum diubah.",false);return}
@@ -1561,8 +1597,8 @@ function accBlock(open){
     var editor=h("div",{hidden:""},h("label",{text:"Saldo awal baru (Rp)"}),oin,
       h("div",{class:"row2",style:"margin-top:8px"},h("button",{text:"Simpan saldo awal",onclick:saveO}),h("button",{class:"sec",text:"Batal",onclick:function(){editor.hidden=true;ubO.hidden=false;info.hidden=false;oin.value=Number(cfg.acc[i].o)||0}})));
     var ubO=h("button",{class:"sec",text:"Ubah Saldo Awal",onclick:function(){editor.hidden=false;ubO.hidden=true;info.hidden=true;oin.focus()}});
-    d.append(h("div",{class:"it"},h("label",{text:"Nama rekening"}),inp,info,editor,
-      lk?h("div",{class:"bt",style:"margin-top:8px"},ubO):h("div",{class:"bt",style:"margin-top:8px"},h("button",{text:"Ubah Nama",onclick:goName}),ubO,
+    d.append(h("div",{class:"it"},h("label",{text:"Nama rekening"+(lk&&a.lok?LOK_TAG:"")}),inp,info,editor,
+      lo?h("div",{class:"bt",style:"margin-top:8px"},ubO):h("div",{class:"bt",style:"margin-top:8px"},h("button",{text:"Ubah Nama",onclick:goName}),ubO,
         h("button",{class:"sec",text:"Hapus",onclick:async function(){var r=await ops.del(i);sm(r.msg,r.ok);renderSet();if(r.ok)saveAll()}}))));
   });
   var ni=h("input",{placeholder:"Nama rekening baru","aria-label":"Nama rekening baru"});
@@ -1570,14 +1606,14 @@ function accBlock(open){
   var add=h("button",{class:"w",text:"Tambah rekening",onclick:async function(){
     if(no.value.trim()===""||isNaN(Number(no.value))){sm("Isi saldo awal dulu (angka, isi 0 jika kosong).",false);return}
     var o=Number(no.value),r=await ops.add(ni.value.trim());
-    if(r.ok&&!r.re)cfg.acc[r.idx].o=o;
-    sm(r.ok&&!r.re?"Rekening ditambahkan dengan saldo awal, berlaku mulai "+ymName(curYm())+".":r.msg,r.ok);renderSet();if(r.ok)saveAll();
+    if(r.ok&&!r.re)cfg.acc[r.idx].o=o;if(r.ok&&lk&&cfg.acc[r.idx])cfg.acc[r.idx].lok=1;
+    sm((r.ok&&!r.re?"Rekening ditambahkan dengan saldo awal, berlaku mulai "+ymName(curYm())+".":r.msg)+(r.ok&&lk?" Ditandai belum ada di Sheets: tambahkan juga di tab Pengaturan Sheets.":""),r.ok);renderSet();if(r.ok)saveAll();
   }});
-  if(!lk)d.append(h("div",{class:"it"},h("b",{text:"Tambah rekening baru"}),h("label",{text:"Nama rekening"}),ni,h("label",{text:"Saldo awal (Rp), hanya diisi sekali di sini"}),no,add));
+  d.append(h("div",{class:"it"},h("b",{text:"Tambah rekening baru"}),h("label",{text:"Nama rekening"}),ni,h("label",{text:"Saldo awal (Rp), hanya diisi sekali di sini"}),no,add));
   return d;
 }
 var setSub="tx";
-var APP_VER="v28 (rekening terhapus di Sheets ikut hilang)";
+var APP_VER="v29 (pilihan untuk yang belum ada di Sheets)";
 function renderSub(){
   $("appVer").textContent="Versi app: "+APP_VER;
   var bar=$("setSub");bar.innerHTML="";
